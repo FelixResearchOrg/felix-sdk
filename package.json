@@ -1,0 +1,52 @@
+{
+  "name": "felix-sdk",
+  "version": "0.1.0-rc.1",
+  "description": "Typed Felix API client for OCR, embeddings and job management",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FelixResearchOrg/felix-sdk.git"
+  },
+  "homepage": "https://felixresearchorg.github.io/felix-sdk/",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./effect": {
+      "types": "./dist/effect/index.d.ts",
+      "import": "./dist/effect/index.js"
+    },
+    "./openapi.json": "./docs/openapi.json"
+  },
+  "files": [
+    "dist/",
+    "docs/openapi.json",
+    "LICENSE",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "effect": "4.1.6"
+  },
+  "peerDependenciesMeta": {
+    "effect": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "effect": "4.1.6",
+    "prettier": "3.8.3",
+    "typescript": "6.0.3"
+  },
+  "scripts": {
+    "generate": "npm run build && node scripts/generate.mjs",
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "prepack": "npm run build"
+  }
+}

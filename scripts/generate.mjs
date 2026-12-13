@@ -1,0 +1,195 @@
+/** Derive both clients and their wire types from the same public OpenAPI document. */
+import { writeFileSync } from "node:fs";
+import { format } from "prettier";
+import { Api } from "../dist/effect/index.js";
+import { OpenApi } from "effect/http-api";
+const spec = OpenApi.fromApi(Api);
+writeFileSync("docs/openapi.json", JSON.stringify(spec, null, 2) + "\n");
+const schemas = spec.components.schemas;
+const refs = Object.keys(schemas).filter((k) => k.endsWith("Encoded"));
+const py = "python/src/felix_sdk/";
+const types = [
+  '"""Generated from the public API. Wire amounts and timestamps remain strings."""',
+  "from __future__ import annotations",
+  "from typing import Literal, NotRequired, TypeAlias, TypedDict\n",
+];
+const ts = ["// Generated from docs/openapi.json. Do not edit."];
+const names = new Set();
+const json = JSON.stringify;
+/** Give anonymous records stable names based on their operation and position. */
+function pascal(key) {
+  return key
+    .split(/[._]/)
+    .map((v) => v[0].toUpperCase() + v.slice(1))
+    .join("");
+}
+/** Return TypeScript and Python expressions, declaring a TypedDict for each record. */
+function describe(s, name) {
+  if (s.$ref) {
+    const k = s.$ref.split("/").pop();
+    if (!(k in schemas)) throw Error(k);
+    return [k, k];
+  }
+  if (s.enum)
+    return [
+      s.enum.map((v) => json(v)).join("|"),
+      "Literal[" +
+        s.enum
+          .map((v) =>
+            typeof v === "boolean" ? (v ? "True" : "False") : json(v),
+          )
+          .join(", ") +
+        "]",
+    ];
+  if (s.anyOf) {
+    const variants = s.anyOf.map((v, i) =>
+      describe(v, name + "Variant" + (i + 1)),
+    );
+    return [0, 1].map((i) => variants.map((v) => v[i]).join(" | "));
+  }
+  if (s.type === "array") {
+    const [a, b] = describe(s.items, name + "Item");
+    return ["Array<" + a + ">", "list[" + b + "]"];
+  }
+  if (s.type === "object") {
+    if (s.additionalProperties && typeof s.additionalProperties === "object") {
+      const [a, b] = describe(s.additionalProperties, name + "Value");
+      return ["Record<string," + a + ">", "dict[str," + b + "]"];
+    }
+    if (names.has(name)) throw Error("Duplicate type " + name);
+    names.add(name);
+    const fields = [],
+      lines = ["class " + name + "(TypedDict):"];
+    for (const [k, v] of Object.entries(s.properties ?? {})) {
+      const [a, b] = describe(v, name + pascal(k)),
+        required = s.required?.includes(k);
+      fields.push(k + (required ? "" : "?") + ": " + a);
+      lines.push("    " + k + ": " + (required ? b : "NotRequired[" + b + "]"));
+    }
+    if (!fields.length) lines.push("    pass");
+    types.push(lines.join("\n"));
+    return ["{" + fields.join(";") + "}", name];
+  }
+  const scalar = {
+    string: ["string", "str"],
+    boolean: ["boolean", "bool"],
+    integer: ["number", "int"],
+    number: ["number", "float"],
+    null: ["null", "None"],
+  }[s.type];
+  if (!Object.keys(s).length) return ["unknown", "object"];
+  if (!scalar) throw Error(name + " " + json(s));
+  return scalar;
+}
+for (const [key, s] of Object.entries(schemas)) {
+  const [a, b] = describe(s, key);
+  ts.push("export type " + key + " = " + a);
+  if (key !== b) types.push(key + ": TypeAlias = " + b);
+}
+types.push("Problem: TypeAlias = " + refs.join(" | "));
+ts.push("export type Problem = " + refs.join("|"));
+const groups = {},
+  routes = [];
+/** Convert named path or query parameters into one typed record. */
+function parameters(ps, where) {
+  const list = ps.filter((p) => p.in === where);
+  if (!list.length) return;
+  return {
+    type: "object",
+    properties: Object.fromEntries(list.map((p) => [p.name, p.schema])),
+    required: list.filter((p) => p.required).map((p) => p.name),
+  };
+}
+for (const [path, verbs] of Object.entries(spec.paths))
+  for (const [verb, op] of Object.entries(verbs)) {
+    const [group, method] = op.operationId.split("."),
+      name = pascal(op.operationId);
+    const fields = [],
+      args = [],
+      pyArgs = [],
+      required = [];
+    for (const [key, s] of Object.entries({
+      params: parameters(op.parameters, "path"),
+      query: parameters(op.parameters, "query"),
+      payload: op.requestBody?.content["application/json"].schema,
+    })) {
+      if (!s) continue;
+      const [a, b] = describe(s, name + pascal(key)),
+        optional = key === "query" && !s.required.length;
+      fields.push(key + (optional ? "?" : "") + ":" + a);
+      args.push(key + ": t." + b + (optional ? " | None = None" : ""));
+      pyArgs.push(key + "=" + key);
+      if (!optional) required.push(key);
+    }
+    const ok = Object.entries(op.responses).find(([status]) =>
+      status.startsWith("2"),
+    )[1];
+    const [a, b] = ok.content
+      ? describe(ok.content["application/json"].schema, name + "Response")
+      : ["void", "None"];
+    const arg =
+      "options" +
+      (required.length ? "" : "?") +
+      ":{" +
+      [...fields, "signal?: AbortSignal"].join(";") +
+      "}";
+    const line = verb.toUpperCase() + " " + path;
+    const pyCall =
+      "self._transport.request(" +
+      [json(verb.toUpperCase()), json(path), ...pyArgs].join(", ") +
+      ")";
+    const returnType = b
+      .replaceAll("list[", "builtins.list[")
+      .replace(/\b[A-Z]\w*/g, (k) => (k === "None" ? k : "t." + k));
+    (groups[group] ??= []).push({
+      ts:
+        "/** " + line + " */\n" + method + "(" + arg + "): Promise<" + a + ">",
+      py:
+        "    def " +
+        method +
+        "(self" +
+        (args.length ? ", *, " + args.join(", ") : "") +
+        ") -> " +
+        returnType +
+        ':\n        """' +
+        line +
+        '"""\n        ' +
+        (b === "None" ? "" : "return ") +
+        pyCall,
+    });
+    routes.push([group, method, verb.toUpperCase(), path]);
+  }
+const classes = [
+  '"""Generated public operations. Transport lives in _http.py."""',
+  "from __future__ import annotations",
+  "import builtins",
+  "from . import types as t\nfrom ._http import Transport\n",
+  'class _Group:\n    """Operations sharing the client transport."""\n    def __init__(self, transport: Transport) -> None:\n        self._transport = transport',
+];
+ts.push("export type Client={");
+for (const [group, ops] of Object.entries(groups)) {
+  ts.push(group + ":{" + ops.map((o) => o.ts).join(";\n") + "};");
+  classes.push(
+    "class " +
+      pascal(group) +
+      "(_Group):\n" +
+      ops.map((o) => o.py).join("\n\n"),
+  );
+}
+classes.push(
+  'class Client:\n    """Create a typed client bound to one HTTPS origin."""\n    def __init__(self, *, base_url: str, token: str, timeout: float = 30) -> None:\n        transport = Transport(base_url, token, timeout)\n' +
+    Object.keys(groups)
+      .map((k) => "        self." + k + " = " + pascal(k) + "(transport)")
+      .join("\n"),
+);
+ts.push("}", "export const routes=" + json(routes) + " as const");
+writeFileSync(
+  "src/generated.ts",
+  await format(ts.join("\n"), { parser: "typescript" }),
+);
+for (const [file, lines] of [
+  ["client", classes],
+  ["types", types],
+])
+  writeFileSync(py + file + ".py", lines.join("\n\n") + "\n");
+console.log(routes.length + " operations generated");

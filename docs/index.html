@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Felix · API reference</title>
+    <meta
+      name="description"
+      content="Create OCR and embedding jobs, upload documents, track progress and integrate the Felix API. Examples for TypeScript, Python, Effect and curl."
+    />
+    <link rel="stylesheet" href="reference.css" />
+    <script type="module" src="reference.mjs"></script>
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to reference</a>
+    <header>
+      <button id="menu" aria-controls="sidebar" aria-expanded="false">
+        Menu</button
+      ><a href="#start" class="brand" aria-label="Felix home"
+        ><svg
+          width="26"
+          height="26"
+          viewBox="0 0 26 26"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M2 3h22l-5 5H2zm0 8h15l-5 5H2zm0 8h8l-5 5H2z" /></svg
+        >Felix</a
+      ><span class="divider">API reference</span><span class="version">v1</span
+      ><a class="spec" href="openapi.json">OpenAPI ↗</a
+      ><a href="https://github.com/FelixResearchOrg/felix-sdk">GitHub ↗</a>
+    </header>
+    <aside id="sidebar">
+      <label
+        ><span>Find an operation</span
+        ><input
+          type="search"
+          placeholder="Filter operations"
+          id="filter"
+          autocomplete="off"
+        /><kbd>/</kbd></label
+      >
+      <nav aria-label="API navigation" id="nav">
+        <a href="#start">Quickstart</a><a href="#events">Events and webhooks</a>
+      </nav>
+    </aside>
+    <main id="content" tabindex="-1">
+      <div id="article">
+        <h1>Felix API</h1>
+        <p>
+          Open the <a href="openapi.json">OpenAPI specification</a> or enable
+          JavaScript to browse the reference.
+        </p>
+      </div>
+      <section class="sample" aria-label="Code sample">
+        <div class="languages">
+          <select aria-label="Example language" id="lang">
+            <option value="typescript">TypeScript</option>
+            <option value="python">Python</option>
+            <option value="effect">Effect</option>
+            <option value="curl">curl</option>
+          </select>
+          <button id="copy" aria-live="polite">Copy code</button>
+        </div>
+        <pre tabindex="0"><code id="code"></code></pre>
+        <div id="caption"></div>
+      </section>
+    </main>
+  </body>
+</html>
