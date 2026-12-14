@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import builtins
+from collections.abc import Iterator
+from typing import Literal
 
 from . import types as t
 from ._http import Transport
+from ._results import JobReads
 from ._submission import JobSubmission
 
 
@@ -41,6 +44,10 @@ class Members(_Group):
         """GET /v1/members"""
         return self._transport.request("GET", "/v1/members", query=query)
 
+    def iterate(self, *, limit: int = 50, cursor: str | None = None) -> Iterator[t.Member]:
+        """Yield items lazily, preserving filters across pages."""
+        return self._transport.items("/v1/members", limit, cursor=cursor)
+
     def invite(self, *, payload: t.Invitation) -> None:
         """POST /v1/invitations"""
         self._transport.request("POST", "/v1/invitations", payload=payload)
@@ -74,6 +81,10 @@ class Projects(_Group):
     def list(self, *, query: t.ProjectsListQuery | None = None) -> t.ProjectsListResponse:
         """GET /v1/projects"""
         return self._transport.request("GET", "/v1/projects", query=query)
+
+    def iterate(self, *, limit: int = 50, cursor: str | None = None, being_deleted: Literal["true"] | None = None) -> Iterator[t.Project]:
+        """Yield items lazily, preserving filters across pages."""
+        return self._transport.items("/v1/projects", limit, cursor=cursor, being_deleted=being_deleted)
 
     def create(self, *, payload: t.ProjectInput) -> t.Project:
         """POST /v1/projects"""
@@ -112,6 +123,10 @@ class ApiKeys(_Group):
         """GET /v1/api_keys"""
         return self._transport.request("GET", "/v1/api_keys", query=query)
 
+    def iterate(self, *, limit: int = 50, cursor: str | None = None, created_by: str | None = None, active: Literal["true"] | None = None) -> Iterator[t.ApiKey]:
+        """Yield items lazily, preserving filters across pages."""
+        return self._transport.items("/v1/api_keys", limit, cursor=cursor, created_by=created_by, active=active)
+
     def create(self, *, payload: t.ApiKeyInput) -> t.NewApiKey:
         """POST /v1/api_keys"""
         return self._transport.request("POST", "/v1/api_keys", payload=payload)
@@ -146,7 +161,11 @@ class Audit(_Group):
         """GET /v1/audit_entries"""
         return self._transport.request("GET", "/v1/audit_entries", query=query)
 
-class Jobs(_Group, JobSubmission):
+    def iterate(self, *, limit: int = 50, cursor: str | None = None) -> Iterator[t.AuditEntry]:
+        """Yield items lazily, preserving filters across pages."""
+        return self._transport.items("/v1/audit_entries", limit, cursor=cursor)
+
+class Jobs(_Group, JobSubmission, JobReads):
     def hint(self, *, payload: t.JobHint) -> None:
         """POST /v1/jobs/hint"""
         self._transport.request("POST", "/v1/jobs/hint", payload=payload)
@@ -159,7 +178,11 @@ class Jobs(_Group, JobSubmission):
         """GET /v1/jobs"""
         return self._transport.request("GET", "/v1/jobs", query=query)
 
-    def get(self, *, params: t.JobsGetParams) -> t.Job:
+    def iterate(self, *, limit: int = 50, cursor: str | None = None, project_id: str | None = None) -> Iterator[t.Job]:
+        """Yield items lazily, preserving filters across pages."""
+        return self._transport.items("/v1/jobs", limit, cursor=cursor, project_id=project_id)
+
+    def _get(self, *, params: t.JobsGetParams) -> t.Job:
         """GET /v1/jobs/{job_id}"""
         return self._transport.request("GET", "/v1/jobs/{job_id}", params=params)
 
@@ -209,9 +232,17 @@ class Credits(_Group):
         """GET /v1/credits/entries"""
         return self._transport.request("GET", "/v1/credits/entries", query=query)
 
+    def iterate_entries(self, *, limit: int = 50, cursor: str | None = None) -> Iterator[t.CreditEntry]:
+        """Yield items lazily, preserving filters across pages."""
+        return self._transport.items("/v1/credits/entries", limit, cursor=cursor)
+
     def list_usage(self, *, query: t.CreditsListUsageQuery | None = None) -> t.CreditsListUsageResponse:
         """GET /v1/usage"""
         return self._transport.request("GET", "/v1/usage", query=query)
+
+    def iterate_usage(self, *, limit: int = 50, cursor: str | None = None, project_id: str | None = None, job_id: str | None = None) -> Iterator[t.UsageRecord]:
+        """Yield items lazily, preserving filters across pages."""
+        return self._transport.items("/v1/usage", limit, cursor=cursor, project_id=project_id, job_id=job_id)
 
 class Billing(_Group):
     def take_team_plan(self) -> t.StripeHandOff:
@@ -241,7 +272,7 @@ class Realtime(_Group):
 
 class Client:
     """Create a typed client bound to one HTTPS origin."""
-    def __init__(self, *, base_url: str, token: str, timeout: float = 30) -> None:
+    def __init__(self, *, base_url: str, token: str, timeout: float = 30, realtime_url: str | None = None) -> None:
         transport = Transport(base_url, token, timeout)
         self.me = Me(transport)
         self.organisation = Organisation(transport)
@@ -256,3 +287,5 @@ class Client:
         self.credits = Credits(transport)
         self.billing = Billing(transport)
         self.realtime = Realtime(transport)
+        self.jobs._ticket = self.realtime.create_ticket
+        self.jobs._realtime_url = realtime_url

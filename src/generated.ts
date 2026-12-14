@@ -282,6 +282,7 @@ export type Job = {
   delete_after: string | null;
 };
 export type JobDownload = {
+  run: number | null;
   file: "source" | "document_json" | "document_md" | "vectors";
   url: string;
   expires_at: string;
@@ -628,6 +629,91 @@ export type Me = {
     | "organisation:own"
   >;
 };
+export type Block =
+  | {
+      kind: "heading";
+      page: number;
+      position: number;
+      box: { left: number; top: number; right: number; bottom: number };
+      text: string;
+      level: 1 | 2;
+    }
+  | {
+      kind: "paragraph" | "list_item";
+      page: number;
+      position: number;
+      box: { left: number; top: number; right: number; bottom: number };
+      text: string;
+    }
+  | {
+      kind: "table";
+      page: number;
+      position: number;
+      box: { left: number; top: number; right: number; bottom: number };
+      text: string;
+      cells: Array<{
+        row: number;
+        column: number;
+        row_span: number;
+        column_span: number;
+        text: string;
+      }>;
+    }
+  | {
+      kind: "figure";
+      page: number;
+      position: number;
+      box: { left: number; top: number; right: number; bottom: number };
+      text: string;
+      chart?: true;
+      caption: string | null;
+    };
+export type Page = { page: number; blocks: Array<Block> };
+export type FailedPage = {
+  page: number;
+  reason:
+    | "no_gpu"
+    | "place_lapsed"
+    | "unreadable"
+    | "model_failed"
+    | "result_invalid";
+};
+export type Document = { pages: Array<Page>; failed: Array<FailedPage> };
+export type EmbeddingDocument = {
+  model: "felix-embed-1";
+  dimensions: number;
+  line_count: number;
+  missing: Array<{
+    first_line: number;
+    line_count: number;
+    reason:
+      | "no_gpu"
+      | "place_lapsed"
+      | "unreadable"
+      | "model_failed"
+      | "result_invalid"
+      | null;
+  }>;
+};
+export type WebhookEvent =
+  | {
+      type: "job.ended";
+      timestamp: string;
+      data: {
+        job_id: string;
+        outcome:
+          | "refused"
+          | "completed"
+          | "completed_with_errors"
+          | "failed"
+          | "cancelled";
+      };
+    }
+  | {
+      type: "job.progress";
+      timestamp: string;
+      data: { job_id: string; percent: 25 | 50 | 75 };
+    };
 export type Problem =
   | UnavailableEncoded
   | InternalErrorEncoded
@@ -657,6 +743,20 @@ export type Problem =
   | DirectoryManagedEncoded
   | AlreadyMemberEncoded
   | JobsWouldBeDeletedEncoded;
+export const activeStatuses = [
+  "awaiting_upload",
+  "checking",
+  "queued",
+  "running",
+] as const;
+export const endedOutcomes = [
+  "refused",
+  "completed",
+  "completed_with_errors",
+  "failed",
+  "cancelled",
+] as const;
+export const progressPercents = [25, 50, 75] as const;
 export type Client = {
   me: {
     /** GET /v1/me */
@@ -1008,4 +1108,13 @@ export const routes = [
   ["billing", "open_portal", "POST", "/v1/billing/portal"],
   ["billing", "list_seats", "GET", "/v1/seats"],
   ["realtime", "create_ticket", "POST", "/v1/realtime/tickets"],
+] as const;
+export const paged = [
+  ["members", "list", "iterate"],
+  ["projects", "list", "iterate"],
+  ["api_keys", "list", "iterate"],
+  ["audit", "list", "iterate"],
+  ["jobs", "list", "iterate"],
+  ["credits", "list_entries", "iterate_entries"],
+  ["credits", "list_usage", "iterate_usage"],
 ] as const;

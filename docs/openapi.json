@@ -8114,6 +8114,18 @@
       "JobDownload": {
         "type": "object",
         "properties": {
+          "run": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "file": {
             "type": "string",
             "enum": [
@@ -8131,6 +8143,7 @@
           }
         },
         "required": [
+          "run",
           "file",
           "url",
           "expires_at"

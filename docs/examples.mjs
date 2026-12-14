@@ -81,7 +81,7 @@ export const descriptions = {
   "jobs.hint":
     "Send a hint as soon as a valid file is selected. Start the upload independently.",
   "jobs.create":
-    "Create an OCR or embedding job. Post the returned fields and then the file to the signed URL. Reuse the same idempotency key and identical input after an uncertain response.",
+    "The SDK accepts file or texts directly. With the HTTP body below, post the returned fields and then the file to the signed URL. Direct indexing is currently unavailable. Reuse the same idempotency key and identical input after an uncertain response.",
   "jobs.list":
     "List the jobs this caller can see. Filter by project to narrow the results.",
   "jobs.get":
@@ -89,7 +89,7 @@ export const descriptions = {
   "jobs.delete":
     "Delete the job and schedule removal of its files. This cannot be undone.",
   "jobs.list_downloads":
-    "Fetch short-lived download URLs for available outputs. Request fresh links when they expire.",
+    "Fetch short-lived download URLs. Check the producing run before using results during a retry. The shared source has a null run. Request fresh links when they expire.",
   "jobs.cancel":
     "Request cancellation. Read the final outcome before deciding what work was billed.",
   "jobs.retry":
@@ -100,13 +100,13 @@ export const descriptions = {
   "jobs.list_support_grants": "Inspect support access granted for one job.",
   "jobs.end_support_grant": "End an existing support grant before it expires.",
   "search.search":
-    "Find published passages by keyword. Quote exact phrases and choose at most one project inclusion or exclusion. Requires search to be enabled.",
+    "Find published passages by keyword on the Team plan. Quote exact phrases and choose at most one project inclusion or exclusion. Requires search to be enabled.",
   "credits.balance":
     "Read shared credits and any personal allowance. Keep decimal strings exact.",
   "credits.list_entries":
     "Read grants, purchases and transfers for credit accounts.",
   "credits.list_usage":
-    "Inspect run outcomes and measured work, optionally filtered by project or job.",
+    "Inspect run outcomes and measured work, optionally filtered by project or job. Match the run when accounting for retries.",
   "billing.take_team_plan":
     "Start the team subscription flow. Check the terms before confirming any purchase.",
   "billing.leave_team_plan":

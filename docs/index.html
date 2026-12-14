@@ -41,6 +41,15 @@
           autocomplete="off"
         /><kbd>/</kbd></label
       >
+      <select id="identity" aria-label="Show operations for">
+        <option value="person">Signed-in user · all operations</option>
+        <option value="key">API key · all scopes</option>
+        <option value="ocr">API key · OCR</option>
+        <option value="embed">API key · embeddings</option>
+        <option value="search">API key · search</option>
+        <option value="members:write">API key · members</option>
+        <option value="webhooks:write">API key · webhooks</option>
+      </select>
       <nav aria-label="API navigation" id="nav">
         <a href="#start">Quickstart</a><a href="#events">Events and webhooks</a>
       </nav>

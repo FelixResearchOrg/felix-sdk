@@ -100,6 +100,7 @@ export const JobListQuery = Schema.Struct({
   project_id: Schema.optionalKey(Id),
 });
 export const JobDownload = Schema.Struct({
+  run: Schema.NullOr(RunNumber),
   file: Schema.Literals(["source", "document_json", "document_md", "vectors"]),
   url: Schema.String,
   expires_at: Timestamp,

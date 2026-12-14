@@ -266,6 +266,7 @@ class Job(TypedDict):
     delete_after: str | None
 
 class JobDownload(TypedDict):
+    run: int | None
     file: Literal["source", "document_json", "document_md", "vectors"]
     url: str
     expires_at: str
@@ -575,7 +576,121 @@ class Me(TypedDict):
     role_name: str
     permissions: list[Literal["jobs:run", "projects:create", "members:read", "usage:read", "keys:create-own", "jobs:read-all", "jobs:manage-all", "projects:manage-all", "keys:manage-all", "members:manage", "roles:manage", "webhooks:manage", "audit:read", "support:grant-access", "organisation:settings", "billing:manage", "organisation:own"]]
 
+class BlockVariant1Box(TypedDict):
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+class BlockVariant1(TypedDict):
+    kind: Literal["heading"]
+    page: int
+    position: int
+    box: BlockVariant1Box
+    text: str
+    level: Literal[1, 2]
+
+class BlockVariant2Box(TypedDict):
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+class BlockVariant2(TypedDict):
+    kind: Literal["paragraph", "list_item"]
+    page: int
+    position: int
+    box: BlockVariant2Box
+    text: str
+
+class BlockVariant3Box(TypedDict):
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+class BlockVariant3CellsItem(TypedDict):
+    row: int
+    column: int
+    row_span: int
+    column_span: int
+    text: str
+
+class BlockVariant3(TypedDict):
+    kind: Literal["table"]
+    page: int
+    position: int
+    box: BlockVariant3Box
+    text: str
+    cells: list[BlockVariant3CellsItem]
+
+class BlockVariant4Box(TypedDict):
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+class BlockVariant4(TypedDict):
+    kind: Literal["figure"]
+    page: int
+    position: int
+    box: BlockVariant4Box
+    text: str
+    chart: NotRequired[Literal[True]]
+    caption: str | None
+
+Block: TypeAlias = BlockVariant1 | BlockVariant2 | BlockVariant3 | BlockVariant4
+
+class Page(TypedDict):
+    page: int
+    blocks: list[Block]
+
+class FailedPage(TypedDict):
+    page: int
+    reason: Literal["no_gpu", "place_lapsed", "unreadable", "model_failed", "result_invalid"]
+
+class Document(TypedDict):
+    pages: list[Page]
+    failed: list[FailedPage]
+
+class EmbeddingDocumentMissingItem(TypedDict):
+    first_line: int
+    line_count: int
+    reason: Literal["no_gpu", "place_lapsed", "unreadable", "model_failed", "result_invalid"] | None
+
+class EmbeddingDocument(TypedDict):
+    model: Literal["felix-embed-1"]
+    dimensions: int
+    line_count: int
+    missing: list[EmbeddingDocumentMissingItem]
+
+class WebhookEventVariant1Data(TypedDict):
+    job_id: str
+    outcome: Literal["refused", "completed", "completed_with_errors", "failed", "cancelled"]
+
+class WebhookEventVariant1(TypedDict):
+    type: Literal["job.ended"]
+    timestamp: str
+    data: WebhookEventVariant1Data
+
+class WebhookEventVariant2Data(TypedDict):
+    job_id: str
+    percent: Literal[25, 50, 75]
+
+class WebhookEventVariant2(TypedDict):
+    type: Literal["job.progress"]
+    timestamp: str
+    data: WebhookEventVariant2Data
+
+WebhookEvent: TypeAlias = WebhookEventVariant1 | WebhookEventVariant2
+
 Problem: TypeAlias = UnavailableEncoded | InternalErrorEncoded | RateLimitedEncoded | OrganisationBeingDeletedEncoded | PermissionDeniedEncoded | UnauthenticatedEncoded | InvalidRequestEncoded | TeamPlanRequiredEncoded | NoBillingAccountEncoded | FreshSignInRequiredEncoded | AlreadyOnTeamPlanEncoded | NotFoundEncoded | ContentDeletedEncoded | WrongJobStatusEncoded | GrantLengthNotAllowedEncoded | InsufficientCreditsEncoded | OrganisationSuspendedEncoded | AlreadyIndexedEncoded | IdempotencyKeyReusedEncoded | WebhookUrlRefusedEncoded | WebhookLimitReachedEncoded | RoleInUseEncoded | BuiltInRoleUnchangeableEncoded | LastOwnerEncoded | RoleNameTakenEncoded | DirectoryManagedEncoded | AlreadyMemberEncoded | JobsWouldBeDeletedEncoded
+
+ACTIVE_STATUSES = ("awaiting_upload", "checking", "queued", "running")
+
+ENDED_OUTCOMES = ("refused", "completed", "completed_with_errors", "failed", "cancelled")
+
+PROGRESS_PERCENTS = (25, 50, 75)
 
 class MembersListQuery(TypedDict):
     cursor: NotRequired[str]

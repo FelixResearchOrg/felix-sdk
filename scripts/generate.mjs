@@ -1,11 +1,24 @@
 /** Derive both clients and their wire types from the same public OpenAPI document. */
 import { writeFileSync } from "node:fs";
 import { format } from "prettier";
-import { Api } from "../dist/effect/index.js";
+import { Schema } from "effect";
+import {
+  Api,
+  ActiveJobStatus,
+  JobEndedOutcome,
+  webhookProgressPercents,
+  Document,
+  EmbeddingDocument,
+  WebhookEvent,
+} from "../dist/effect/index.js";
 import { OpenApi } from "effect/http-api";
 const spec = OpenApi.fromApi(Api);
 writeFileSync("docs/openapi.json", JSON.stringify(spec, null, 2) + "\n");
-const schemas = spec.components.schemas;
+// Downloads and webhook bodies travel outside the HTTP API responses.
+const schemas = { ...spec.components.schemas };
+for (const shape of [Document, EmbeddingDocument, WebhookEvent]) {
+  Object.assign(schemas, Schema.toJsonSchemaDocument(shape).definitions);
+}
 const refs = Object.keys(schemas).filter((k) => k.endsWith("Encoded"));
 const py = "python/src/felix_sdk/";
 const types = [
@@ -88,8 +101,23 @@ for (const [key, s] of Object.entries(schemas)) {
 }
 types.push("Problem: TypeAlias = " + refs.join(" | "));
 ts.push("export type Problem = " + refs.join("|"));
+// Track the same allowed values in runtime checks and generated client types.
+for (const [name, values] of Object.entries({
+  activeStatuses: ActiveJobStatus.literals,
+  endedOutcomes: JobEndedOutcome.literals,
+  progressPercents: webhookProgressPercents,
+})) {
+  ts.push("export const " + name + "=" + json(values) + " as const");
+  types.push(
+    name.replace(/[A-Z]/g, (c) => "_" + c).toUpperCase() +
+      " = (" +
+      values.map((jsonValue) => json(jsonValue)).join(", ") +
+      ")",
+  );
+}
 const groups = {},
-  routes = [];
+  routes = [],
+  paged = [];
 /** Convert named path or query parameters into one typed record. */
 function parameters(ps, where) {
   const list = ps.filter((p) => p.in === where);
@@ -141,12 +169,38 @@ for (const [path, verbs] of Object.entries(spec.paths))
     const returnType = b
       .replaceAll("list[", "builtins.list[")
       .replace(/\b[A-Z]\w*/g, (k) => (k === "None" ? k : "t." + k));
+    let iterator = "";
+    if (op.parameters.some((p) => p.name === "cursor")) {
+      const each = method.replace(/^list/, "iterate");
+      paged.push([group, method, each]);
+      const item = ok.content[
+        "application/json"
+      ].schema.properties.items.items.$ref
+        .split("/")
+        .pop();
+      const filters = op.parameters.filter((p) => p.name !== "limit");
+      const params = filters.map(
+        (p) =>
+          p.name +
+          ": " +
+          describe(p.schema, name + pascal(p.name))[1] +
+          " | None = None",
+      );
+
+      iterator = `
+
+    def ${each}(self, *, limit: int = 50, ${params.join(", ")}) -> Iterator[t.${item}]:
+        """Yield items lazily, preserving filters across pages."""
+        return self._transport.items(${json(path)}, limit, ${filters.map(({ name: k }) => k + "=" + k).join(", ")})`;
+    }
     (groups[group] ??= []).push({
       ts:
         "/** " + line + " */\n" + method + "(" + arg + "): Promise<" + a + ">",
       py:
         "    def " +
-        (op.operationId === "jobs.create" ? "_create" : method) +
+        (group === "jobs" && (method === "create" || method === "get")
+          ? "_" + method
+          : method) +
         "(self" +
         (args.length ? ", *, " + args.join(", ") : "") +
         ") -> " +
@@ -155,15 +209,16 @@ for (const [path, verbs] of Object.entries(spec.paths))
         line +
         '"""\n        ' +
         (b === "None" ? "" : "return ") +
-        pyCall,
+        pyCall +
+        iterator,
     });
     routes.push([group, method, verb.toUpperCase(), path]);
   }
 const classes = [
   '"""Generated public operations. Transport lives in _http.py."""',
   "from __future__ import annotations",
-  "import builtins",
-  "from . import types as t\nfrom ._http import Transport\nfrom ._submission import JobSubmission\n",
+  "import builtins\nfrom collections.abc import Iterator\nfrom typing import Literal",
+  "from . import types as t\nfrom ._http import Transport\nfrom ._results import JobReads\nfrom ._submission import JobSubmission\n",
   'class _Group:\n    """Operations sharing the client transport."""\n    def __init__(self, transport: Transport) -> None:\n        self._transport = transport',
 ];
 ts.push("export type Client={");
@@ -172,17 +227,24 @@ for (const [group, ops] of Object.entries(groups)) {
   classes.push(
     "class " +
       pascal(group) +
-      (group === "jobs" ? "(_Group, JobSubmission):\n" : "(_Group):\n") +
+      (group === "jobs"
+        ? "(_Group, JobSubmission, JobReads):\n"
+        : "(_Group):\n") +
       ops.map((o) => o.py).join("\n\n"),
   );
 }
 classes.push(
-  'class Client:\n    """Create a typed client bound to one HTTPS origin."""\n    def __init__(self, *, base_url: str, token: str, timeout: float = 30) -> None:\n        transport = Transport(base_url, token, timeout)\n' +
+  'class Client:\n    """Create a typed client bound to one HTTPS origin."""\n    def __init__(self, *, base_url: str, token: str, timeout: float = 30, realtime_url: str | None = None) -> None:\n        transport = Transport(base_url, token, timeout)\n' +
     Object.keys(groups)
       .map((k) => "        self." + k + " = " + pascal(k) + "(transport)")
-      .join("\n"),
+      .join("\n") +
+    "\n        self.jobs._ticket = self.realtime.create_ticket\n        self.jobs._realtime_url = realtime_url",
 );
-ts.push("}", "export const routes=" + json(routes) + " as const");
+ts.push(
+  "}",
+  "export const routes=" + json(routes) + " as const",
+  "export const paged=" + json(paged) + " as const",
+);
 writeFileSync(
   "src/generated.ts",
   await format(ts.join("\n"), { parser: "typescript" }),

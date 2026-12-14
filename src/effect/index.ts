@@ -1,5 +1,15 @@
-import { Effect } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { watch as changes, WatchError } from "../watch.js";
+import { waitForResult, type ResultOptions, ResultError } from "../results.js";
+import { verifyWebhook as verify, WebhookError } from "../webhooks.js";
+import { Job } from "./schemas/api/jobs.js";
+import { WebhookEvent } from "./schemas/webhooks.js";
+import { apiOrigin } from "../storage.js";
+import type { Options } from "../index.js";
+export { ResultError, SubmissionError, WatchError, WebhookError };
+import { Effect, Stream, Option, Result, Schema } from "effect";
 import {
+  SubmissionError,
   prepare,
   submitFile,
   type FileJob,
@@ -42,13 +52,14 @@ type ApiClient = HttpApiClient.ForApi<typeof Api>;
 function submit(api: ApiClient, options: FileJob) {
   let prepared: ReturnType<typeof prepare> | undefined;
   return Effect.gen(function* () {
-    const payload = yield* Effect.try({
+    const submission = yield* Effect.try({
       try: () => (prepared ??= prepare(options)),
       catch: (cause) =>
         cause instanceof TypeError || cause instanceof RangeError
           ? cause
           : new TypeError("Invalid job input"),
     });
+    const { payload } = submission;
     yield* api.jobs
       .hint({ payload: { kind: payload.kind, project_id: payload.project_id } })
       .pipe(
@@ -56,32 +67,184 @@ function submit(api: ApiClient, options: FileJob) {
         Effect.ignore,
         Effect.forkChild({ startImmediately: true }),
       );
-    const created = yield* api.jobs.create({ payload });
+    const created = yield* api.jobs.create({ payload }).pipe(
+      Effect.catchIf(
+        (cause) =>
+          !("status" in cause) ||
+          typeof cause.status !== "number" ||
+          cause.status >= 500,
+        (cause) =>
+          Effect.fail(new SubmissionError(payload.idempotency_key, cause)),
+      ),
+    );
     yield* Effect.tryPromise({
-      try: (signal) => submitFile(created, options.file, signal),
+      try: (signal) => submitFile(created, submission, signal),
       catch: (cause) =>
         cause instanceof UploadError
           ? cause
-          : new UploadError(created.job.id, cause),
+          : new UploadError(created.job.id, cause, payload.idempotency_key),
     });
     return created.job;
   });
 }
-export type Client = ApiClient & {
-  jobs: { create(options: FileJob): ReturnType<typeof submit> };
-};
 
-/** Preserve the native API, including its typed failures and response modes. */
-function withSubmission(api: ApiClient): Client {
-  const raw = api.jobs.create;
-  const create = (options: Parameters<typeof raw>[0] | FileJob) =>
-    "file" in options ? submit(api, options) : raw(options);
-  return {
-    ...api,
-    jobs: { ...api.jobs, create: create as Client["jobs"]["create"] },
-  };
+/** A stream makes the next request only when its consumer needs another page. */
+function pages<Q extends { limit: number; cursor?: string }, A, E>(
+  list: (arg: {
+    query: Q;
+  }) => Effect.Effect<{ items: readonly A[]; next_cursor: string | null }, E>,
+) {
+  return (options: Partial<Q> = {}) =>
+    Stream.paginate(options.cursor, (cursor) => {
+      const query = {
+        limit: 50,
+        ...options,
+        ...(cursor === undefined ? {} : { cursor }),
+      } as Q;
+      return list({ query }).pipe(
+        Effect.map(
+          (page) =>
+            [page.items, Option.fromNullishOr(page.next_cursor)] as const,
+        ),
+      );
+    });
 }
 
-/** Build the Effect-native client. Supply an HttpClient layer to select the API transport. */
-export const makeClient = (options: Parameters<typeof HttpApiClient.make>[1]) =>
-  HttpApiClient.make(Api, options).pipe(Effect.map(withSubmission));
+/** Run one decoded HTTP call within the lifetime of the enclosing SDK operation. */
+async function run<A, E>(effect: Effect.Effect<A, E>, signal: AbortSignal) {
+  const r = await Effect.runPromise(Effect.result(effect), { signal });
+  if (Result.isFailure(r)) throw r.failure;
+  return r.success;
+}
+
+/** Authenticate first, then decode timestamps into the Effect representation. */
+export const verifyWebhook = (...args: Parameters<typeof verify>) =>
+  Effect.tryPromise({
+    try: () => verify(...args),
+    catch: () => new WebhookError(),
+  }).pipe(
+    Effect.flatMap(({ id, event }) =>
+      Schema.decodeUnknownEffect(WebhookEvent)(event).pipe(
+        Effect.map((event) => ({ id, event })),
+      ),
+    ),
+  );
+
+/** Keep the native response modes for every existing operation. */
+function helpers(api: ApiClient, realtimeUrl?: string) {
+  const raw = api.jobs.create;
+  const create = (options: Parameters<typeof raw>[0] | FileJob) =>
+    "file" in options || "texts" in options
+      ? submit(api, options)
+      : raw(options);
+  const get = (input: string | Parameters<typeof api.jobs.get>[0]) =>
+    typeof input === "string" ? readJob(api, input) : api.jobs.get(input);
+  /** Scope the socket to the stream, including consumer interruption. */
+  function watch(id: string) {
+    return Stream.unwrap(
+      Effect.gen(function* () {
+        const controller = yield* Effect.acquireRelease(
+          Effect.sync(() => new AbortController()),
+          (c) => Effect.sync(() => c.abort()),
+        );
+        const updates = changes(
+          id,
+          realtimeUrl,
+          (s) => run(api.realtime.create_ticket(), s),
+          (s) => run(api.jobs.get({ params: { job_id: id } }), s),
+          controller.signal,
+        );
+        return Stream.fromAsyncIterable(updates, (e) =>
+          e instanceof WatchError
+            ? e
+            : new WatchError("Could not follow the job"),
+        );
+      }),
+    );
+  }
+  /** Share result decoding, retry limits and file validation with the Promise client. */
+  function result(
+    id: string,
+    options: Omit<ResultOptions<typeof Job.Type>, "signal"> = {},
+  ) {
+    return Effect.tryPromise({
+      try: (signal) =>
+        waitForResult(
+          id,
+          (s) => run(api.jobs.get({ params: { job_id: id } }), s),
+          (s) => run(api.jobs.list_downloads({ params: { job_id: id } }), s),
+          { ...options, signal },
+        ),
+      catch: (e) =>
+        e instanceof ResultError
+          ? e
+          : new ResultError(id, "Could not read job results"),
+    });
+  }
+  return {
+    jobs: {
+      create: create as typeof raw &
+        ((options: FileJob) => ReturnType<typeof submit>),
+      get: get as typeof api.jobs.get &
+        ((id: string) => ReturnType<typeof readJob>),
+      result,
+      watch,
+      iterate: pages(api.jobs.list<"decoded-only">),
+    },
+    projects: { iterate: pages(api.projects.list<"decoded-only">) },
+    members: { iterate: pages(api.members.list<"decoded-only">) },
+    api_keys: { iterate: pages(api.api_keys.list<"decoded-only">) },
+    audit: { iterate: pages(api.audit.list<"decoded-only">) },
+    credits: {
+      iterate_entries: pages(api.credits.list_entries<"decoded-only">),
+      iterate_usage: pages(api.credits.list_usage<"decoded-only">),
+    },
+  };
+}
+/** Infer the ordinary decoded return without losing alternate response modes. */
+const readJob = (api: ApiClient, id: string) =>
+  api.jobs.get({ params: { job_id: id } });
+export type Client = ApiClient & ReturnType<typeof helpers>;
+/** Overlay helpers on copies so each closure keeps the unmodified HTTP methods. */
+function withSubmission(api: ApiClient, url?: string): Client {
+  const enhanced = { ...api };
+  const extra = helpers(api, url);
+  for (const group of Object.keys(extra) as Array<keyof typeof extra>) {
+    Object.assign(enhanced, { [group]: { ...api[group], ...extra[group] } });
+  }
+  return enhanced as Client;
+}
+/** Build the Effect-native client with a custom HTTP layer. */
+export const makeClient = (
+  options: NonNullable<Parameters<typeof HttpApiClient.make>[1]> & {
+    realtimeUrl?: string;
+  } = {},
+) =>
+  HttpApiClient.make(Api, options).pipe(
+    Effect.map((api) => withSubmission(api, options.realtimeUrl)),
+  );
+
+/** Short server-side setup with the platform fetch layer. */
+export function createClient({
+  baseUrl,
+  token,
+  realtimeUrl,
+}: Omit<Options, "fetch">) {
+  const origin = apiOrigin(baseUrl, token);
+  return makeClient({
+    baseUrl: origin.origin,
+    realtimeUrl,
+    transformClient: (client) =>
+      client.pipe(
+        HttpClient.mapRequest((request) =>
+          HttpClientRequest.bearerToken(request, token),
+        ),
+        HttpClient.transformResponse((response) =>
+          Effect.provideService(response, FetchHttpClient.RequestInit, {
+            credentials: "omit",
+            redirect: "error",
+          }),
+        ),
+      ),
+  }).pipe(Effect.provide(FetchHttpClient.layer));
+}
