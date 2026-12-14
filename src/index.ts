@@ -1,9 +1,8 @@
-import {
-  routes,
-  type Client,
-  type Problem,
-  type UploadForm,
-} from "./generated.js";
+import { routes, type Client as ApiClient, type Job } from "./generated.js";
+import { prepare, submitFile, type FileJob } from "./submission.js";
+import { FelixError } from "./storage.js";
+export { FelixError, upload } from "./storage.js";
+export { type FileJob, UploadError } from "./submission.js";
 export type * from "./generated.js";
 
 export interface Options {
@@ -12,16 +11,10 @@ export interface Options {
   readonly fetch?: typeof globalThis.fetch;
 }
 
-/** A failed API response. The request, bearer token and signed URLs stay out of the message. */
-export class FelixError extends Error {
-  constructor(
-    readonly status: number,
-    readonly problem?: Problem,
-  ) {
-    super(`Felix returned HTTP ${status}`);
-    this.name = "FelixError";
-  }
-}
+/** A file call returns the submitted job. A payload call keeps its signed upload form. */
+export type Client = ApiClient & {
+  jobs: { create(options: FileJob & { signal?: AbortSignal }): Promise<Job> };
+};
 
 /** Bind a bearer token to a fixed HTTPS origin. Redirects and automatic retries are disabled. */
 export function createClient({
@@ -79,7 +72,32 @@ export function createClient({
       if (response.status !== 204) return response.json();
     };
   }
-  return groups as Client;
+  const api = groups as ApiClient;
+  const raw = api.jobs.create;
+  /** Never block submission on a capacity hint or pass the API transport to storage. */
+  async function create(
+    options: Parameters<typeof raw>[0] | (FileJob & { signal?: AbortSignal }),
+  ) {
+    if (!("file" in options)) return raw(options);
+    const { file, signal } = options;
+    signal?.throwIfAborted();
+    const payload = prepare(options);
+    const hint = { kind: payload.kind, project_id: payload.project_id };
+    const deadline = AbortSignal.timeout(2000);
+    void api.jobs
+      .hint({
+        payload: hint,
+        signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      })
+      .catch(() => {});
+    const created = await raw({ payload, signal });
+    await submitFile(created, file, signal);
+    return created.job;
+  }
+  return {
+    ...api,
+    jobs: { ...api.jobs, create: create as Client["jobs"]["create"] },
+  };
 }
 
 interface RequestOptions {
@@ -87,33 +105,4 @@ interface RequestOptions {
   query?: Record<string, string | undefined>;
   payload?: unknown;
   signal?: AbortSignal;
-}
-
-/** Post the signed fields unchanged, followed by the file. Never send a bearer token to storage. */
-export async function upload(
-  form: UploadForm,
-  file: Blob,
-  signal?: AbortSignal,
-): Promise<void> {
-  const destination = new URL(form.url);
-  if (
-    destination.protocol !== "https:" ||
-    destination.username ||
-    destination.password
-  )
-    throw new TypeError("Expected an HTTPS upload URL");
-  if (!file.size || file.size > form.max_bytes)
-    throw new RangeError("File outside the signed size limit");
-  const body = new FormData();
-  for (const [name, value] of Object.entries(form.fields))
-    body.append(name, value);
-  body.append("file", file, "file");
-  const response = await fetch(destination, {
-    method: "POST",
-    body,
-    signal,
-    credentials: "omit",
-    redirect: "error",
-  });
-  if (!response.ok) throw new FelixError(response.status);
 }

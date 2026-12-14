@@ -7,7 +7,7 @@ import json
 import secrets
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 from urllib.parse import urlencode, urlsplit
 
 if TYPE_CHECKING:
@@ -88,6 +88,12 @@ class Transport:
 
 def upload(form: UploadForm, path: str | Path, *, timeout: float = 120) -> None:
     """Stream a signed multipart upload without loading the complete file into memory."""
+    with Path(path).open("rb") as source:
+        upload_source(form, source, timeout=timeout)
+
+
+def upload_source(form: UploadForm, source: BinaryIO, *, timeout: float = 120) -> None:
+    """Send the same open file that the SDK validated before job creation."""
     url = urlsplit(form["url"])
     if url.scheme != "https" or not url.hostname or url.username is not None:
         raise ValueError("Expected an HTTPS upload URL")
@@ -103,27 +109,26 @@ def upload(form: UploadForm, path: str | Path, *, timeout: float = 120) -> None:
         f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="file"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
     )
     suffix = f"\r\n--{boundary}--\r\n".encode()
-    with Path(path).open("rb") as source:
-        size = source.seek(0, 2)
-        if not 0 < size <= form["max_bytes"]:
-            raise ValueError("File outside the signed size limit")
-        source.seek(0)
-        connection = http.client.HTTPSConnection(url.netloc, timeout=timeout)
-        try:
-            connection.putrequest(
-                "POST", (url.path or "/") + ("?" + url.query if url.query else "")
-            )
-            connection.putheader(
-                "Content-Type", "multipart/form-data; boundary=" + boundary
-            )
-            connection.putheader(
-                "Content-Length", str(len(prefix) + size + len(suffix))
-            )
-            connection.endheaders(prefix)
-            connection.send(source)
-            connection.send(suffix)
-            response = connection.getresponse()
-            if not 200 <= response.status < 300:
-                raise FelixError(response.status)
-        finally:
-            connection.close()
+    size = source.seek(0, 2)
+    if not 0 < size <= form["max_bytes"]:
+        raise ValueError("File outside the signed size limit")
+    source.seek(0)
+    connection = http.client.HTTPSConnection(url.netloc, timeout=timeout)
+    try:
+        connection.putrequest(
+            "POST", (url.path or "/") + ("?" + url.query if url.query else "")
+        )
+        connection.putheader(
+            "Content-Type", "multipart/form-data; boundary=" + boundary
+        )
+        connection.putheader(
+            "Content-Length", str(len(prefix) + size + len(suffix))
+        )
+        connection.endheaders(prefix)
+        connection.send(source)
+        connection.send(suffix)
+        response = connection.getresponse()
+        if not 200 <= response.status < 300:
+            raise FelixError(response.status)
+    finally:
+        connection.close()

@@ -6,24 +6,24 @@
 
 Install the source preview from the repository root with `python -m pip install ./python`. This preview has not been published to PyPI.
 
+Use an HTTPS origin without `/v1`. Keep your token on the server. Supply a project with contribution access on every call. OCR needs the `ocr` key scope and embeddings need `embed`.
+
 ```python
 import os
-from felix_sdk import Client, upload
-from felix_sdk.types import JobInput
+from felix_sdk import Client
 
 client = Client(base_url=os.environ["FELIX_BASE_URL"], token=os.environ["FELIX_TOKEN"])
-body: JobInput = {
-    "kind": "ocr",
-    "model": "felix-ocr-1",
-    "project_id": os.environ["FELIX_PROJECT_ID"],
-    "file_name": "notes.pdf",
-    "idempotency_key": os.environ["FELIX_REQUEST_ID"],
-}
-created = client.jobs.create(payload=body)
-if created["upload"]:
-    upload(created["upload"], "notes.pdf")
-job = client.jobs.get(params={"job_id": created["job"]["id"]})
-print(job["status"])
+project_id = os.environ["FELIX_PROJECT_ID"]
+
+document = client.jobs.create(project_id=project_id, kind="ocr", file="notes.pdf")
+embeddings = client.jobs.create(project_id=project_id, kind="embedding", file="texts.txt")
+print(document["id"], embeddings["id"])
 ```
 
-Use an HTTPS origin without `/v1`. Each logical job needs its own request ID. Reuse the same ID and request body after an uncertain create. Store tokens, upload forms and download URLs privately. The optional `client.jobs.hint` operation can warm capacity when a valid file is selected. Submit it independently of the upload. Check `FelixError.status` and `FelixError.problem` for HTTP failures.
+Each call sends a best-effort capacity hint and streams one file from a path or `pathlib.Path`. The filename defaults to the path’s last component. Pass `pages="1-3,5"` to select OCR pages. Use UTF-8 text with one input per line for embeddings. The maximum file size is 200 MB.
+
+The returned job is the creation snapshot. Even after a successful upload it can say `awaiting_upload`. Save the ID and use `client.jobs.get(params={"job_id": document["id"]})` for current status. Once the job ends, check for partial errors and use `jobs.list_downloads` with the same parameters.
+
+If you may need to retry, supply a unique `idempotency_key` saved before the first call. Reuse it only with identical options and bytes. Otherwise each call generates a new key. A replay skips uploads once processing starts. On `UploadError`, inspect the existing job using `exc.job_id`. For API errors check `FelixError.status` and `FelixError.problem`.
+
+To handle the upload separately, use `client.jobs.create(payload=body)` with the full request and pass its signed form to `felix_sdk.upload(form, path)`. Keep tokens, forms and download links private.

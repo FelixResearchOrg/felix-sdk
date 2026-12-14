@@ -117,16 +117,17 @@ function field(name, s, required = false) {
 }
 const start = `<div class="eyebrow">Developer guide / 01</div><h1>From a file to<br>structured text.</h1>
 <p class="lede">Upload a document, follow the job and download the result. Use this guide for your first request or browse all ${ops.length} operations.</p>
-<div class="path"><b>GET</b>/v1/jobs</div>
+<div class="path"><b>POST</b>/v1/jobs</div>
 <h2>Before you start</h2>
 <p>Use the HTTPS origin for your Felix environment as <code>FELIX_BASE_URL</code>, without <code>/v1</code>. Store your token in <code>FELIX_TOKEN</code> on the server. Keep it out of browser bundles, logs and source control.</p>
 <p>Create a key in the dashboard with OCR or embedding access and a project grant. A key cannot manage your account. The reference identifies routes that require a signed-in person.</p>
 <p>These clients are preview builds. <a href="https://github.com/FelixResearchOrg/felix-sdk#installation">Build from source</a> or choose curl. Registry packages have not been released.</p>
 <h2>Process a document</h2><ol>
-<li>After a valid file is selected, optionally send <a href="#jobs.hint">jobs.hint</a>. Continue immediately, even if the hint fails.</li>
-<li>Call <a href="#jobs.create">jobs.create</a> with your project, model, filename and a new idempotency key. For embeddings use <code>embedding</code> and <code>felix-embed-1</code> with a text file.</li>
-<li>When the response includes an upload, POST every supplied form field to its URL and append the file last as <code>file</code>. Do not attach Felix credentials. Both plain clients include an upload helper.</li>
-<li>Read <a href="#jobs.get">jobs.get</a> or listen for <a href="#events">events</a>. When complete, use <a href="#jobs.list_downloads">jobs.list_downloads</a> to get fresh file links.</li></ol>
+<li>Set <code>FELIX_PROJECT_ID</code> to a project where your key can contribute. Use the <code>ocr</code> scope for documents or <code>embed</code> for embeddings.</li>
+<li>Pass the file, project and kind to <a href="#jobs.create">jobs.create</a>. The SDK sends a best-effort <a href="#jobs.hint">hint</a> and handles the signed upload. For embeddings choose <code>embedding</code> and a UTF-8 file with one input per line.</li>
+<li>Save the job ID. Upload has finished but the creation snapshot may still say <code>awaiting_upload</code>. Check <a href="#jobs.get">jobs.get</a> or listen for <a href="#events">events</a>. Check for partial failures and use <a href="#jobs.list_downloads">jobs.list_downloads</a> for fresh links.</li></ol>
+<p>Each new file call generates a key. For safe retries supply your own saved <code>idempotency_key</code> from the first call and reuse it only with identical options and bytes. On upload failure check the existing job via <code>UploadError.job_id</code>.</p>
+<p>Using curl or the SDK’s <code>payload</code> form? Send the full job metadata. If the response includes an upload, POST every supplied field to its URL with the file last as <code>file</code>. Never send Felix credentials to storage.</p>
 <h2>Pages and errors</h2><p>Pass <code>next_cursor</code> as <code>cursor</code> until it is null. Use the same filters. The default page size is 50 and the maximum is 100.</p><p>Failed calls expose the HTTP status and, when supplied, a problem with a stable code and request ID. Respect rate limits. Reconcile uncertain changes before retrying. Credit amounts are decimal strings.</p>`;
 const events = `<div class="eyebrow">Developer guide / 02</div><h1>Events and webhooks</h1><p class="lede">Use a WebSocket for an open job page or register an HTTPS receiver for background updates.</p><div class="path">job.progress &nbsp; / &nbsp; job.ended</div>
 <h2>WebSocket</h2><p>As a signed-in person, <a href="#realtime.create_ticket">request a ticket</a> and connect to your environment’s secure WebSocket address with the ticket as the <code>ticket</code> query parameter. Do not log this URL.</p>
@@ -135,17 +136,21 @@ const events = `<div class="eyebrow">Developer guide / 02</div><h1>Events and we
 <p>Check the timestamp against your clock. Decode the base64 key after <code>whsec_</code>. Compute HMAC-SHA256 over <code>webhook-id.webhook-timestamp.</code> followed by the original request bytes, using the two header values and literal dots.</p>
 <p>Compare the base64 digest in constant time against the <code>v1,</code> signatures in the space-separated <code>webhook-signature</code> header. Reject stale or invalid requests. Deduplicate by <code>webhook-id</code> and return a 2xx after recording the event. Delivery may repeat.</p>`;
 const snippets = {
-  typescript: `import { createClient } from 'felix-sdk'
+  typescript: `import { openAsBlob } from 'node:fs'
+import { createClient } from 'felix-sdk'
 
 const client = createClient({
   baseUrl: process.env.FELIX_BASE_URL!,
   token: process.env.FELIX_TOKEN!,
 })
 
-const page = await client.jobs.list({
-  query: { limit: '20' }
+const job = await client.jobs.create({
+  project_id: process.env.FELIX_PROJECT_ID!,
+  kind: 'ocr',
+  file: await openAsBlob('notes.pdf'),
+  file_name: 'notes.pdf'
 })
-console.log(page.items.length)`,
+console.log(job.id)`,
   python: `import os
 from felix_sdk import Client
 
@@ -154,13 +159,19 @@ client = Client(
     token=os.environ["FELIX_TOKEN"],
 )
 
-page = client.jobs.list(query={"limit": "20"})
-print(len(page["items"]))`,
-  effect: `import { Effect } from 'effect'
+job = client.jobs.create(
+    project_id=os.environ["FELIX_PROJECT_ID"],
+    kind="ocr",
+    file="notes.pdf",
+)
+print(job["id"])`,
+  effect: `import { openAsBlob } from 'node:fs'
+import { Effect } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { makeClient } from 'felix-sdk/effect'
 
-const list = Effect.gen(function* () {
+const file = await openAsBlob('notes.pdf')
+const submit = Effect.gen(function* () {
   const client = yield* makeClient({
     baseUrl: process.env.FELIX_BASE_URL!,
     transformClient: HttpClient.mapRequest(
@@ -169,15 +180,17 @@ const list = Effect.gen(function* () {
       )
     )
   })
-  return yield* client.jobs.list({
-    query: { limit: 20 }
+  return yield* client.jobs.create({
+    project_id: process.env.FELIX_PROJECT_ID!,
+    kind: 'ocr', file, file_name: 'notes.pdf'
   })
 })
-await Effect.runPromise(
-  list.pipe(Effect.provide(FetchHttpClient.layer))
-)`,
+const job = await Effect.runPromise(
+  submit.pipe(Effect.provide(FetchHttpClient.layer))
+)
+console.log(job.id)`,
   curl: example(
-    ops.find((op) => op.operationId === "jobs.list"),
+    ops.find((op) => op.operationId === "jobs.create"),
     "curl",
   ),
 };
@@ -253,7 +266,9 @@ function render() {
       ? "Subscribe with your own job ID."
       : op
         ? 'Replace sample values before sending. <a href="#start">Client setup ↗</a>'
-        : "List up to 20 jobs visible to the caller.";
+        : lang === "curl"
+          ? "Create the job, then post the signed form separately."
+          : "Submit notes.pdf and save the returned job ID.";
   document.title =
     (op ? name : key === "events" ? "Events" : "Quickstart") + " · Felix API";
   for (const link of el("nav").querySelectorAll("a"))
