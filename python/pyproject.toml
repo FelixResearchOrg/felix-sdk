@@ -12,6 +12,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = []
 
+[project.optional-dependencies]
+realtime = ["websockets==17.4"]
+
 [project.urls]
 Source = "https://github.com/FelixResearchOrg/felix-sdk"
 Documentation = "https://felixresearchorg.github.io/felix-sdk/"

@@ -41,3 +41,15 @@ export async function upload(
   });
   if (!response.ok) throw new FelixError(response.status);
 }
+
+/** Require a single HTTPS API origin before attaching a bearer token. */
+export function apiOrigin(baseUrl: string, token: string) {
+  const base = new URL(baseUrl);
+  if (
+    base.protocol !== "https:" ||
+    base.href !== base.origin + "/" ||
+    !token.trim()
+  )
+    throw new TypeError("Expected an HTTPS origin and a bearer token");
+  return base;
+}

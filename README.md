@@ -16,9 +16,15 @@ npm pack
 
 In your application, install the resulting archive with `npm install /path/to/felix-sdk-0.1.0-rc.1.tgz`. For `felix-sdk/effect`, also install `effect@4.1.6`. See [Python installation](python/README.md) for Python 3.11 or newer.
 
-## Submit a file
+## Your first project
 
-Use your environment’s HTTPS origin without `/v1`. Keep the token on the server. Choose a project where your key can contribute and use the `ocr` or `embed` scope for the corresponding example. Each call submits a separate job.
+Set `FELIX_BASE_URL` to your environment’s HTTPS origin without `/v1`. Use the dashboard’s API key setup to copy the project settings. Store the actual token separately on the server. A job key needs the `ocr` or `embed` scope and contribution access to the selected project. An API key cannot enumerate projects with `projects.list` or identify a person with `me.get`.
+
+A read-only connectivity check is `client.jobs.list({ query: { project_id, limit: "1" } })`. An empty list is valid. This check does not establish whether the key can submit paid work.
+
+## Submit, check or wait
+
+Each example submission creates a job. For OCR, pass a File or Blob. Use a file name for an unnamed Blob. For embeddings, pass an array of texts or a UTF-8 file with one input per line.
 
 ```ts
 import { openAsBlob } from "node:fs"
@@ -29,36 +35,98 @@ const client = createClient({
   token: process.env.FELIX_TOKEN!,
 })
 const project_id = process.env.FELIX_PROJECT_ID!
-
-const document = await client.jobs.create({
-  project_id,
-  kind: "ocr",
-  file: await openAsBlob("notes.pdf"),
-  file_name: "notes.pdf",
+const job = await client.jobs.create({
+  project_id, kind: "ocr", file: await openAsBlob("notes.pdf"), file_name: "notes.pdf",
 })
+const current = await client.jobs.get(job.id) // one read
+const result = await client.jobs.result(job.id) // waits, then downloads
+if (result.outcome === "unsuccessful") {
+  console.log(result.job.status, result.job.status_reason)
+} else if (result.kind === "ocr") {
+  console.log(result.document.pages.length, result.document.failed, result.markdown.length)
+}
 
-const embeddings = await client.jobs.create({
-  project_id,
-  kind: "embedding",
-  file: new Blob(["First text\nSecond text"]),
+const batch = await client.jobs.create({
+  project_id, kind: "embedding", texts: ["First text", "Second text"],
 })
-
-console.log(document.id, embeddings.id)
+const embedded = await client.jobs.result(batch.id)
+if (embedded.outcome !== "unsuccessful" && embedded.kind === "embedding") {
+  console.log(embedded.summary.missing, embedded.vectors.length)
+}
 ```
 
-Pass a `File` to use its name automatically. A plain `Blob` defaults to `document` for OCR or `texts.txt` for embeddings. OCR accepts an optional page selection such as `pages: "1-3,5"`. Embeddings take UTF-8 text with one input per line. Files must be nonempty and at most 200 MB.
+- `create` sends a best-effort capacity hint and returns the job after storage accepts the upload. Save its ID. The creation snapshot may still say `awaiting_upload`. Use `get` to check once or resume with `result` in another process.
+- `result` polls independently of WebSockets. The default deadline is five minutes. Pass `{ timeoutMs, signal, onProgress }` to control the wait. Stopping it leaves processing alone. Only `jobs.cancel` requests remote cancellation.
+- Check `outcome` for `complete`, `partial` or `unsuccessful`. The final job is always included. OCR returns structured JSON and Markdown. Selected pages that failed appear in `document.failed`. Embeddings return a summary and Float32Array row views. Missing lines remain NaN rows and appear in `summary.missing`. Line 1 corresponds to row 0.
+- OCR accepts `pages: "1-3,5"`. Inputs must be nonempty and at most 200 MB. Each embedding array has 1–10,000 nonblank single-line strings. The SDK preserves duplicates and order. It never splits a request into extra jobs.
+- The full result helper reads the files into memory. To stream just one file, request `jobs.list_downloads({ params: { job_id: job.id } })` and use the selected HTTPS URL without credentials. Results must match the finished run. While a retry runs, links can still point to the preceding run. The shared source has a null run. The helper refuses unlabelled or mismatched files, so use a server that returns the download run.
 
-The [Effect client](https://felixresearchorg.github.io/felix-sdk/#start) takes the same file options. Inside `Effect.gen`, use `yield* client.jobs.create({ project_id, kind: "ocr", file })`. The API uses your configured HTTP client. The signed storage upload uses the platform’s fetch directly, without Felix credentials.
+## Effect
 
-## Track or recover a submission
+```ts
+import { Effect } from "effect"
+import { createClient } from "felix-sdk/effect"
 
-The file form sends a best-effort capacity hint, creates the job and uploads the file. It returns the job once storage accepts the file. Processing continues asynchronously. The creation response can still say `awaiting_upload`. Save the ID and check the current status with `client.jobs.get({ params: { job_id: document.id } })`. When the job ends, use `jobs.list_downloads` with the same parameters for fresh links. Check for `completed_with_errors` before treating results as complete.
+const program = Effect.gen(function* () {
+  const client = yield* createClient({
+    baseUrl: process.env.FELIX_BASE_URL!,
+    token: process.env.FELIX_TOKEN!,
+  })
+  const job = yield* client.jobs.create({
+    project_id: process.env.FELIX_PROJECT_ID!, kind: "embedding", texts: ["First text"],
+  })
+  return yield* client.jobs.result(job.id)
+})
+const result = await Effect.runPromise(program)
+```
 
-For automatic retries in your application, generate and save a unique `idempotency_key` **before** the first call. Pass it again only for the identical project, options and file. If omitted, each new call generates a new key. A replay skips upload when the job has advanced. If upload fails, `UploadError.job_id` identifies the existing job. Check it before trying again.
+The convenience constructor includes the fetch layer. Use `makeClient` for a custom Effect HTTP layer. Interrupting the wait releases local resources. Signed storage transfers use platform fetch separately from API middleware.
 
-To manage the transfer yourself, keep using `jobs.create({ payload })` with the full request body. This returns `{ job, upload }`. The standalone `upload(form, file)` helper remains available from `felix-sdk`. Keep signed forms and download links private.
+## Realtime and callbacks
 
-The plain clients use the JSON wire format, including exact decimal strings for credits and strings for query parameters. They do not retry mutations. A failed HTTP response raises `FelixError` with a status and an optional API problem. Check the problem code and request ID before deciding how to recover. A person’s sign-in is required for certain routes. The reference lists the access rules for each operation.
+For **signed-in users**, supply the environment’s secure `realtimeUrl` alongside `baseUrl` and the person's bearer token. Pass only the WebSocket address, without a ticket or query string.
+
+```ts
+for await (const job of client.jobs.watch(jobId)) {
+  console.log(job.status, job.parts_done, job.part_count)
+}
+```
+
+The iterator subscribes with a single-use ticket, refreshes after each connection, reports progress and reads the final job. Breaking the loop closes the socket. Pass `{ signal }` for cancellation. Effect returns a Stream, consumed with `Stream.runForEach`. After repeated disconnects without progress, resume by ID. A subscription refusal ends the watch. Use `result` separately to fetch files.
+
+For **API keys**, poll with `result` or configure signed webhooks. To verify a delivery pass the raw request body before any JSON middleware.
+
+```ts
+import { verifyWebhook } from "felix-sdk"
+
+const { id, event } = await verifyWebhook(
+  new Uint8Array(await request.arrayBuffer()), request.headers, signingSecret,
+)
+```
+
+The Effect export returns an Effect. Verification rejects an invalid signature or timestamp more than five minutes from local time. Store the ID once in your database and acknowledge only after durable acceptance. Repeat deliveries are possible. Fetch current state using `event.data.job_id`.
+
+## Pages, recovery and access
+
+Use `for await (const job of client.jobs.iterate({ project_id, limit: 20 }))` to read items lazily. The other iterators are `projects.iterate`, `members.iterate`, `api_keys.iterate`, `audit.iterate`, `credits.iterate_entries` and `credits.iterate_usage`. Effect exposes streams with the same names. Use numeric page sizes up to 100. Original plain list calls use strings for query parameters.
+
+| Situation | Action |
+| --- | --- |
+| Creation response lost | Save a unique `idempotency_key` before submission. If a response is uncertain, recover the key from `SubmissionError.idempotency_key` and replay identical inputs only. |
+| Upload interrupted | Inspect `UploadError.job_id` with `get`. Replaying a submission that already advanced skips storage. |
+| Result retrieval failed | Check the job ID and run. Retry the read, or request fresh signed links. |
+| Processing failed | Review missing rows or pages. Explicit `jobs.retry` may reserve credits for a new run. The SDK never requests it automatically. |
+| Access denied | Check the scope, project grant and key creator's permissions. For a plain HTTP error, inspect `FelixError.problem` for the code and request ID. Never log credentials, signed URLs or file content. |
+
+The low-level `jobs.create({ payload })` still returns a job and signed upload form. Use `upload(form, file)` to handle it separately.
+
+### Administration, search and billing
+
+Use the [reference](https://felixresearchorg.github.io/felix-sdk/) to filter operations by identity. Signed-in administrators manage projects, memberships, roles, key grants, organisation settings and audit history. Management scopes are separate from job scopes. Some sensitive actions require a recent sign-in.
+
+Team keyword search needs a published index and an enabled search service. A key needs `search`. Quote exact phrases and supply at most one of `project_id` and `except_project_id`. Direct indexing is unavailable in the current service. A completed OCR job alone does not establish searchability.
+
+With a signed-in person's usage permission, filter `credits.iterate_usage({ job_id })` and match the run. Keep exact credit amounts in the plain clients as decimal strings. A billing checkout link starts a purchase. Verify payment before updating a balance.
 
 ## Development
 

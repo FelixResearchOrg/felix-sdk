@@ -1,34 +1,57 @@
+import { paginate, type Iterators } from "./pagination.js";
+import {
+  waitForResult,
+  type ResultOptions,
+  type JobResult,
+} from "./results.js";
+import { watch } from "./watch.js";
+export { verifyWebhook, WebhookError } from "./webhooks.js";
+export { WatchError } from "./watch.js";
+export { ResultError, type JobResult, type ResultOptions } from "./results.js";
 import { routes, type Client as ApiClient, type Job } from "./generated.js";
-import { prepare, submitFile, type FileJob } from "./submission.js";
-import { FelixError } from "./storage.js";
+import {
+  SubmissionError,
+  prepare,
+  submitFile,
+  type FileJob,
+} from "./submission.js";
+import { FelixError, apiOrigin } from "./storage.js";
 export { FelixError, upload } from "./storage.js";
-export { type FileJob, UploadError } from "./submission.js";
+export { type FileJob, UploadError, SubmissionError } from "./submission.js";
 export type * from "./generated.js";
 
 export interface Options {
   readonly baseUrl: string;
   readonly token: string;
+  readonly realtimeUrl?: string;
   readonly fetch?: typeof globalThis.fetch;
 }
 
 /** A file call returns the submitted job. A payload call keeps its signed upload form. */
-export type Client = ApiClient & {
-  jobs: { create(options: FileJob & { signal?: AbortSignal }): Promise<Job> };
-};
+export type Client = ApiClient &
+  Iterators & {
+    jobs: {
+      /** Read current status once. */
+      get(id: string): Promise<Job>;
+      /** Wait for completion and return the files for this run. */
+      result(id: string, options?: ResultOptions): Promise<JobResult>;
+      /** Follow status changes using a signed-in user's WebSocket ticket. */
+      watch(
+        id: string,
+        options?: { signal?: AbortSignal },
+      ): AsyncIterableIterator<Job>;
+      create(options: FileJob & { signal?: AbortSignal }): Promise<Job>;
+    };
+  };
 
-/** Bind a bearer token to a fixed HTTPS origin. Redirects and automatic retries are disabled. */
+/** Bind a bearer token to a fixed HTTPS origin. Raw requests neither redirect nor retry. */
 export function createClient({
   baseUrl,
   token,
+  realtimeUrl,
   fetch: send = globalThis.fetch,
 }: Options): Client {
-  const base = new URL(baseUrl);
-  if (
-    base.protocol !== "https:" ||
-    base.href !== base.origin + "/" ||
-    !token.trim()
-  )
-    throw new TypeError("Expected an HTTPS origin and a bearer token");
+  const base = apiOrigin(baseUrl, token);
   const groups: Record<string, Record<string, unknown>> = {};
   for (const [group, method, verb, path] of routes) {
     const methods = (groups[group] ??= {});
@@ -72,16 +95,17 @@ export function createClient({
       if (response.status !== 204) return response.json();
     };
   }
-  const api = groups as ApiClient;
+  const api = paginate(groups as ApiClient);
   const raw = api.jobs.create;
   /** Never block submission on a capacity hint or pass the API transport to storage. */
   async function create(
     options: Parameters<typeof raw>[0] | (FileJob & { signal?: AbortSignal }),
   ) {
-    if (!("file" in options)) return raw(options);
-    const { file, signal } = options;
+    if (!("file" in options || "texts" in options)) return raw(options);
+    const { signal } = options;
     signal?.throwIfAborted();
-    const payload = prepare(options);
+    const prepared = prepare(options);
+    const { payload } = prepared;
     const hint = { kind: payload.kind, project_id: payload.project_id };
     const deadline = AbortSignal.timeout(2000);
     void api.jobs
@@ -90,13 +114,39 @@ export function createClient({
         signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       })
       .catch(() => {});
-    const created = await raw({ payload, signal });
-    await submitFile(created, file, signal);
+    const created = await raw({ payload, signal }).catch((cause) => {
+      if (cause instanceof FelixError && cause.status < 500) throw cause;
+      throw new SubmissionError(payload.idempotency_key, cause);
+    });
+    await submitFile(created, prepared, signal);
     return created.job;
   }
   return {
     ...api,
-    jobs: { ...api.jobs, create: create as Client["jobs"]["create"] },
+    jobs: {
+      ...api.jobs,
+      create: create as Client["jobs"]["create"],
+      get: (input) =>
+        api.jobs.get(
+          typeof input === "string" ? { params: { job_id: input } } : input,
+        ),
+      result: (id, options) =>
+        waitForResult(
+          id,
+          (signal) => api.jobs.get({ params: { job_id: id }, signal }),
+          (signal) =>
+            api.jobs.list_downloads({ params: { job_id: id }, signal }),
+          options,
+        ),
+      watch: (id, options) =>
+        watch(
+          id,
+          realtimeUrl,
+          (signal) => api.realtime.create_ticket({ signal }),
+          (signal) => api.jobs.get({ params: { job_id: id }, signal }),
+          options?.signal,
+        ),
+    },
   };
 }
 

@@ -5,10 +5,14 @@ from __future__ import annotations
 import http.client
 import json
 import secrets
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextvars import ContextVar
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
 from urllib.parse import urlencode, urlsplit
+
+read_deadline: ContextVar[float | None] = ContextVar("read_deadline", default=None)
 
 if TYPE_CHECKING:
     from .types import Problem, UploadForm
@@ -40,6 +44,20 @@ class Transport:
             raise ValueError("Expected an HTTPS origin and a bearer token")
         self.host, self.token, self.timeout = origin.netloc, token, timeout
 
+    def items(self, path: str, limit: int, **filters: str | None) -> Iterator[Any]:
+        """Keep the original filters while requesting one page at a time."""
+        query = {k: v for k, v in filters.items() if v is not None}
+        query["limit"] = str(limit)
+        while True:
+            page = self.request("GET", path, query=query)
+            yield from page["items"]
+            cursor = page["next_cursor"]
+            if cursor is None:
+                return
+            if not cursor or query.get("cursor") == cursor:
+                raise ValueError("Invalid continuation cursor")
+            query["cursor"] = cursor
+
     def request(
         self,
         method: str,
@@ -60,12 +78,21 @@ class Transport:
         path = path.format(**(params or {}))
         if query:
             path += "?" + urlencode(query)
-        headers = {"User-Agent": "felix-sdk-python", "Authorization": "Bearer " + self.token}
+        headers = {
+            "User-Agent": "felix-sdk-python",
+            "Authorization": "Bearer " + self.token,
+        }
         body = None
         if payload is not None:
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload, allow_nan=False).encode()
-        connection = http.client.HTTPSConnection(self.host, timeout=self.timeout)
+        deadline = read_deadline.get()
+        timeout = (
+            self.timeout
+            if deadline is None
+            else min(self.timeout, max(0.001, deadline - monotonic()))
+        )
+        connection = http.client.HTTPSConnection(self.host, timeout=timeout)
         try:
             connection.request(method, path, body, headers)
             response = connection.getresponse()
@@ -121,9 +148,7 @@ def upload_source(form: UploadForm, source: BinaryIO, *, timeout: float = 120) -
         connection.putheader(
             "Content-Type", "multipart/form-data; boundary=" + boundary
         )
-        connection.putheader(
-            "Content-Length", str(len(prefix) + size + len(suffix))
-        )
+        connection.putheader("Content-Length", str(len(prefix) + size + len(suffix)))
         connection.endheaders(prefix)
         connection.send(source)
         connection.send(suffix)
