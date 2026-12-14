@@ -78,7 +78,6 @@ export async function submitFile(
   try {
     await upload(form, file, signal);
   } catch (cause) {
-    signal?.throwIfAborted();
     throw new UploadError(job.id, cause);
   }
 }

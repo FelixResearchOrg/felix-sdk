@@ -164,4 +164,21 @@ test("invalid input never launches work and a failed upload identifies the exist
       e instanceof UploadError && e.job_id === id && e.cause.status === 403,
   );
   assert.equal(storage.mock.calls.length, 1);
+  const controller = new AbortController();
+  storage.mock.mockImplementation(async (_, { signal }) => {
+    controller.abort();
+    signal.throwIfAborted();
+  });
+  await assert.rejects(
+    client.jobs.create({
+      file,
+      kind: "ocr",
+      project_id: id,
+      signal: controller.signal,
+    }),
+    (e) =>
+      e instanceof UploadError &&
+      e.job_id === id &&
+      e.cause === controller.signal.reason,
+  );
 });
