@@ -16,39 +16,47 @@ npm pack
 
 In your application, install the resulting archive with `npm install /path/to/felix-sdk-0.1.0-rc.1.tgz`. For `felix-sdk/effect`, also install `effect@4.1.6`. See [Python installation](python/README.md) for Python 3.11 or newer.
 
-## Send a document
+## Submit a file
 
-Use your environment’s HTTPS origin without a trailing version path. Keep your token on the server. An API key needs the appropriate job scope and permission to contribute to the project. The following Node example expects a small local PDF.
+Use your environment’s HTTPS origin without `/v1`. Keep the token on the server. Choose a project where your key can contribute and use the `ocr` or `embed` scope for the corresponding example. Each call submits a separate job.
 
 ```ts
 import { openAsBlob } from "node:fs"
-import { createClient, upload } from "felix-sdk"
+import { createClient } from "felix-sdk"
 
 const client = createClient({
   baseUrl: process.env.FELIX_BASE_URL!,
   token: process.env.FELIX_TOKEN!,
 })
 const project_id = process.env.FELIX_PROJECT_ID!
-const file = await openAsBlob("notes.pdf", { type: "application/pdf" })
 
-// Optional and free. Never wait for a hint before starting an upload.
-void client.jobs.hint({ payload: { project_id, kind: "ocr" } }).catch(() => {})
-
-const result = await client.jobs.create({
-  payload: {
-    project_id,
-    kind: "ocr",
-    model: "felix-ocr-1",
-    file_name: "notes.pdf",
-    idempotency_key: process.env.FELIX_REQUEST_ID!,
-  },
+const document = await client.jobs.create({
+  project_id,
+  kind: "ocr",
+  file: await openAsBlob("notes.pdf"),
+  file_name: "notes.pdf",
 })
-if (result.upload) await upload(result.upload, file)
-const job = await client.jobs.get({ params: { job_id: result.job.id } })
-console.log(job.status)
+
+const embeddings = await client.jobs.create({
+  project_id,
+  kind: "embedding",
+  file: new Blob(["First text\nSecond text"]),
+})
+
+console.log(document.id, embeddings.id)
 ```
 
-Choose a unique request ID once per logical submission. Reuse it only with identical inputs if the response is lost. Uploading starts asynchronous work. When the job ends, call `jobs.list_downloads` with the same parameters. Download links and upload forms are sensitive and expire.
+Pass a `File` to use its name automatically. A plain `Blob` defaults to `document` for OCR or `texts.txt` for embeddings. OCR accepts an optional page selection such as `pages: "1-3,5"`. Embeddings take UTF-8 text with one input per line. Files must be nonempty and at most 200 MB.
+
+The [Effect client](https://felixresearchorg.github.io/felix-sdk/#start) takes the same file options. Inside `Effect.gen`, use `yield* client.jobs.create({ project_id, kind: "ocr", file })`. The API uses your configured HTTP client. The signed storage upload uses the platform’s fetch directly, without Felix credentials.
+
+## Track or recover a submission
+
+The file form sends a best-effort capacity hint, creates the job and uploads the file. It returns the job once storage accepts the file. Processing continues asynchronously. The creation response can still say `awaiting_upload`. Save the ID and check the current status with `client.jobs.get({ params: { job_id: document.id } })`. When the job ends, use `jobs.list_downloads` with the same parameters for fresh links. Check for `completed_with_errors` before treating results as complete.
+
+For automatic retries in your application, generate and save a unique `idempotency_key` **before** the first call. Pass it again only for the identical project, options and file. If omitted, each new call generates a new key. A replay skips upload when the job has advanced. If upload fails, `UploadError.job_id` identifies the existing job. Check it before trying again.
+
+To manage the transfer yourself, keep using `jobs.create({ payload })` with the full request body. This returns `{ job, upload }`. The standalone `upload(form, file)` helper remains available from `felix-sdk`. Keep signed forms and download links private.
 
 The plain clients use the JSON wire format, including exact decimal strings for credits and strings for query parameters. They do not retry mutations. A failed HTTP response raises `FelixError` with a status and an optional API problem. Check the problem code and request ID before deciding how to recover. A person’s sign-in is required for certain routes. The reference lists the access rules for each operation.
 

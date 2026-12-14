@@ -6,6 +6,7 @@ import builtins
 
 from . import types as t
 from ._http import Transport
+from ._submission import JobSubmission
 
 
 class _Group:
@@ -145,12 +146,12 @@ class Audit(_Group):
         """GET /v1/audit_entries"""
         return self._transport.request("GET", "/v1/audit_entries", query=query)
 
-class Jobs(_Group):
+class Jobs(_Group, JobSubmission):
     def hint(self, *, payload: t.JobHint) -> None:
         """POST /v1/jobs/hint"""
         self._transport.request("POST", "/v1/jobs/hint", payload=payload)
 
-    def create(self, *, payload: t.JobInput) -> t.NewJob:
+    def _create(self, *, payload: t.JobInput) -> t.NewJob:
         """POST /v1/jobs"""
         return self._transport.request("POST", "/v1/jobs", payload=payload)
 

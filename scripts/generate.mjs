@@ -146,7 +146,7 @@ for (const [path, verbs] of Object.entries(spec.paths))
         "/** " + line + " */\n" + method + "(" + arg + "): Promise<" + a + ">",
       py:
         "    def " +
-        method +
+        (op.operationId === "jobs.create" ? "_create" : method) +
         "(self" +
         (args.length ? ", *, " + args.join(", ") : "") +
         ") -> " +
@@ -163,7 +163,7 @@ const classes = [
   '"""Generated public operations. Transport lives in _http.py."""',
   "from __future__ import annotations",
   "import builtins",
-  "from . import types as t\nfrom ._http import Transport\n",
+  "from . import types as t\nfrom ._http import Transport\nfrom ._submission import JobSubmission\n",
   'class _Group:\n    """Operations sharing the client transport."""\n    def __init__(self, transport: Transport) -> None:\n        self._transport = transport',
 ];
 ts.push("export type Client={");
@@ -172,7 +172,7 @@ for (const [group, ops] of Object.entries(groups)) {
   classes.push(
     "class " +
       pascal(group) +
-      "(_Group):\n" +
+      (group === "jobs" ? "(_Group, JobSubmission):\n" : "(_Group):\n") +
       ops.map((o) => o.py).join("\n\n"),
   );
 }
