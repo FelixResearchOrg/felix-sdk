@@ -51,6 +51,17 @@ export const ApiKeyListQuery = Schema.Struct({
 });
 export const ApiKeysGroup = HttpApiGroup.make("api_keys")
   .add(
+    HttpApiEndpoint.get("access", "/access", {
+      success: Schema.Struct({
+        scopes: Schema.UniqueArray(KeyScope),
+        projects: Schema.Array(
+          Schema.Struct({ ...ApiKeyProject.fields, name: Label }),
+        ),
+      }),
+      error: PermissionDenied,
+    }).annotateMerge(access({ key_only: true, key_scopes: KeyScope.literals })),
+  )
+  .add(
     HttpApiEndpoint.get("list", "/api_keys", {
       query: ApiKeyListQuery,
       success: ListPage(ApiKey),

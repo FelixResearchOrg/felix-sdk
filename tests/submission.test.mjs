@@ -32,7 +32,7 @@ function response(input, status = "awaiting_upload") {
     pages: input.pages ?? null,
     part_count: null,
     parts_done: 0,
-    index_when_done: false,
+    run_started_at: null,
     searchable_run: null,
     source_job_id: null,
     created_by: id,

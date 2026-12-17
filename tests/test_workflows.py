@@ -112,12 +112,16 @@ class TestWorkflows(unittest.TestCase):
         ):
             result = self.jobs.result("j")
             self.assertEqual(result.document["failed"][0]["page"], 2)
+            self.assertIsNone(result.markdown)
+            self.assertEqual(download.call_count, 1)
+            result = self.jobs.result("j", output="markdown")
+            self.assertIsNone(result.document)
             self.assertEqual(result.markdown, "# Heading")
             cancel = Event()
             cancel.set()
             with self.assertRaises(ResultError):
                 self.jobs.result("j", cancel=cancel)
-            get.assert_called_once()
+            self.assertEqual(get.call_count, 2)
 
     @patch("felix_sdk._http.Transport.request")
     def test_pages(self, request):

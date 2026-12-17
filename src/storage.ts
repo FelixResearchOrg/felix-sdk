@@ -2,6 +2,24 @@ import type { Problem, UploadForm } from "./generated.js";
 
 /** A failed API response. The request, bearer token and signed URLs stay out of the message. */
 export class FelixError extends Error {
+  /** Return structured diagnostics without exposing transport headers. */
+  get code() {
+    return this.problem?.code;
+  }
+  /** Request identifier for support. */
+  get requestId() {
+    return this.problem?.request_id;
+  }
+  /** Server-provided backoff, in seconds. */
+  get retryAfter() {
+    return this.problem?.code === "rate_limited"
+      ? this.problem.retry_after
+      : undefined;
+  }
+  /** A safe read may be retried. Submission still requires the original idempotency key. */
+  get retryable() {
+    return [429, 502, 503, 504].includes(this.status);
+  }
   constructor(
     readonly status: number,
     readonly problem?: Problem,

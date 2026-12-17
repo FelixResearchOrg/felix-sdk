@@ -15,7 +15,7 @@ import {
   WrongJobStatus,
 } from "../errors.js";
 import { Id } from "../ids.js";
-import { jobScopes } from "../key-scopes.js";
+import { jobScopes, uploadScopes } from "../key-scopes.js";
 import {
   EmbeddingModel,
   JobKind,
@@ -38,7 +38,6 @@ export const OcrJobInput = Schema.Struct({
   model: OcrModel,
   file_name: FileName,
   pages: Schema.optionalKey(PageChoice),
-  index_when_done: Schema.optionalKey(Schema.Boolean),
 });
 export const EmbeddingJobInput = Schema.Struct({
   kind: Schema.Literal("embedding"),
@@ -46,17 +45,8 @@ export const EmbeddingJobInput = Schema.Struct({
   model: EmbeddingModel,
   file_name: FileName,
 });
-export const IndexingJobInput = Schema.Struct({
-  kind: Schema.Literal("indexing"),
-  idempotency_key: IdempotencyKey,
-  model: EmbeddingModel,
-  source_job_id: Id,
-});
-export const JobInput = Schema.Union([
-  OcrJobInput,
-  EmbeddingJobInput,
-  IndexingJobInput,
-]).annotate({
+export const UploadJobInput = Schema.Union([OcrJobInput, EmbeddingJobInput]);
+export const JobInput = UploadJobInput.annotate({
   identifier: "JobInput",
 });
 export const Job = Schema.Struct({
@@ -74,12 +64,12 @@ export const Job = Schema.Struct({
   pages: Schema.NullOr(PageChoice),
   part_count: Schema.NullOr(Schema.Int),
   parts_done: Schema.Int,
-  index_when_done: Schema.Boolean,
   searchable_run: Schema.NullOr(RunNumber),
   source_job_id: Schema.NullOr(Id),
   created_by: Id,
   api_key_id: Schema.NullOr(Id),
   created_at: Timestamp,
+  run_started_at: Schema.NullOr(Timestamp),
   ended_at: Schema.NullOr(Timestamp),
   delete_after: Schema.NullOr(Timestamp),
 }).annotate({ identifier: "Job" });
@@ -143,12 +133,35 @@ export const JobHint = Schema.Struct({
 }).annotate({ identifier: "JobHint" });
 export type JobHint = typeof JobHint.Type;
 const contributors = access({
-  key_scopes: jobScopes,
+  key_scopes: uploadScopes,
   permission: "jobs:run",
   project_role: "contribute",
   creates_work: true,
 });
 export const JobsGroup = HttpApiGroup.make("jobs")
+  .add(
+    HttpApiEndpoint.post("index", "/jobs/:job_id/index", {
+      params: jobParams,
+      payload: Schema.Struct({ idempotency_key: IdempotencyKey }),
+      success: Schema.Struct({ id: Id }),
+      error: [
+        PermissionDenied,
+        NotFound,
+        OrganisationSuspended,
+        IdempotencyKeyReused,
+        TeamPlanRequired,
+        WrongJobStatus,
+        AlreadyIndexed,
+      ],
+    }).annotateMerge(
+      access({
+        key_scopes: ["index"],
+        permission: "jobs:run",
+        project_role: "contribute",
+        creates_work: true,
+      }),
+    ),
+  )
   .add(
     HttpApiEndpoint.post("hint", "/jobs/hint", {
       payload: JobHint,
@@ -169,9 +182,6 @@ export const JobsGroup = HttpApiGroup.make("jobs")
         NotFound,
         OrganisationSuspended,
         IdempotencyKeyReused,
-        TeamPlanRequired,
-        WrongJobStatus,
-        AlreadyIndexed,
       ],
     }).annotateMerge(contributors),
   )
@@ -239,7 +249,7 @@ export const JobsGroup = HttpApiGroup.make("jobs")
     }).annotateMerge(access(deleters)),
   )
   .add(
-    HttpApiEndpoint.post("delete_many", "/jobs/delete", {
+    HttpApiEndpoint.post("delete_many", "/jobs/bulk-delete", {
       payload: JobDeletion,
       error: [PermissionDenied, NotFound, FreshSignInRequired],
     }).annotateMerge(access({ ...deleters, fresh_sign_in: true })),
@@ -262,11 +272,11 @@ export const JobsGroup = HttpApiGroup.make("jobs")
         OpenApi.Description,
         "Lets Felix staff open this one job for `length_seconds`, from an hour " +
           `(${supportGrantLength.shortestSeconds}) to a week (${supportGrantLength.longestSeconds}) ` +
-          "inclusive; a length outside that is refused with " +
+          "inclusive. A length outside that is refused with " +
           "`grant_length_not_allowed`. The grant's `expires_at` is that long after the request " +
           "arrives, by the service's clock. A job still waiting for " +
           "its file is refused with `wrong_job_status`, and one whose content is deleted with " +
-          "`content_deleted`; a job marked as deleted is not found. A grant that would " +
+          "`content_deleted`. A job marked as deleted is not found. A grant that would " +
           "outlast the job's content is given with `expires_at` cut back to the job's " +
           "`delete_after`.",
       ),

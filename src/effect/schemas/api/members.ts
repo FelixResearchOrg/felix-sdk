@@ -45,7 +45,7 @@ export const MembersGroup = HttpApiGroup.make("members")
     }).annotateMerge(access({ permission: "members:read" })),
   )
   .add(
-    HttpApiEndpoint.post("invite", "/invitations", {
+    HttpApiEndpoint.post("invite", "/members/invitations", {
       payload: Invitation,
       error: [
         PermissionDenied,

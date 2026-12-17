@@ -62,17 +62,7 @@ export const BlockKind = Schema.Literals([
   figure.fields.kind.literal,
 ]);
 export type BlockKind = typeof BlockKind.Type;
-export const PartFailureReason = Schema.Literals([
-  "no_gpu",
-  "place_lapsed",
-  "unreadable",
-  "model_failed",
-  "result_invalid",
-]);
-export type PartFailureReason = typeof PartFailureReason.Type;
-
 const pageFields = { page: PageNumber, blocks: Schema.Array(Block) };
-
 const blocksInOrder = Schema.makeFilter(
   (page: { readonly page: number; readonly blocks: ReadonlyArray<Block> }) =>
     page.blocks.every(
@@ -81,21 +71,25 @@ const blocksInOrder = Schema.makeFilter(
       ? undefined
       : "A page's blocks must be on that page, numbered in reading order from 0",
 );
-
 export const Page = Schema.Struct(pageFields)
   .check(blocksInOrder)
   .annotate({ identifier: "Page" });
-
+export const PartFailureReason = Schema.Literals([
+  "no_gpu",
+  "place_lapsed",
+  "unreadable",
+  "model_failed",
+  "result_invalid",
+]);
+export type PartFailureReason = typeof PartFailureReason.Type;
 export const FailedPage = Schema.Struct({
   page: PageNumber,
   reason: PartFailureReason,
 }).annotate({
   identifier: "FailedPage",
 });
-
 const ascending = (numbers: ReadonlyArray<number>) =>
   numbers.every((number, i) => i === 0 || number > (numbers[i - 1] ?? 0));
-
 export const Document = Schema.Struct({
   pages: Schema.Array(Page),
   failed: Schema.Array(FailedPage),
@@ -115,7 +109,6 @@ export const Document = Schema.Struct({
     }),
   )
   .annotate({ identifier: "Document" });
-
 export const EmbeddingDocument = Schema.Struct({
   model: EmbeddingModel,
   dimensions: positive,

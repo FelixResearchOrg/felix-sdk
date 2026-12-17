@@ -62,10 +62,7 @@ export function prepare(options: FileJob) {
         : "texts.txt");
   const idempotency_key = options.idempotency_key ?? crypto.randomUUID();
   const fields = { project_id, file_name, idempotency_key };
-  if (
-    kind === "embedding" &&
-    ("pages" in options || "index_when_done" in options)
-  )
+  if (kind === "embedding" && "pages" in options)
     throw new TypeError("OCR options cannot be used for embeddings");
   const payload: Input =
     kind === "ocr"
@@ -74,9 +71,6 @@ export function prepare(options: FileJob) {
           kind,
           model: "felix-ocr-1",
           ...(options.pages !== undefined && { pages: options.pages }),
-          ...(options.index_when_done !== undefined && {
-            index_when_done: options.index_when_done,
-          }),
         }
       : { ...fields, kind, model: "felix-embed-1" };
   return { payload, file };

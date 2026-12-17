@@ -17,4 +17,4 @@ realtime = ["websockets==17.4"]
 
 [project.urls]
 Source = "https://github.com/FelixResearchOrg/felix-sdk"
-Documentation = "https://felixresearchorg.github.io/felix-sdk/"
+Documentation = "https://docs.felixresearch.com/api/"

@@ -25,6 +25,10 @@ class FelixError(Exception):
         super().__init__(f"Felix returned HTTP {status}")
         self.status = status
         self.problem = problem
+        self.code = problem.get("code") if problem else None
+        self.request_id = problem.get("request_id") if problem else None
+        self.retry_after = problem.get("retry_after") if problem else None
+        self.retryable = status in (429, 502, 503, 504)
 
 
 class Transport:

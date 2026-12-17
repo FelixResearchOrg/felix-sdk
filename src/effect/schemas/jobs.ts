@@ -1,7 +1,6 @@
 // Generated from the Felix public contract.
 import { Schema } from "effect";
 import type { ErrorCode } from "./errors.js";
-
 import type { PartFailureReason } from "./results.js";
 export const JobKind = Schema.Literals(["ocr", "embedding", "indexing"]);
 export type JobKind = typeof JobKind.Type;

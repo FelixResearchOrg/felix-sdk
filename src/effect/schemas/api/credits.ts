@@ -59,7 +59,7 @@ export const CreditsGroup = HttpApiGroup.make("credits")
     }).annotateMerge(readers),
   )
   .add(
-    HttpApiEndpoint.get("list_usage", "/usage", {
+    HttpApiEndpoint.get("list_usage", "/credits/usage", {
       query: UsageQuery,
       success: ListPage(UsageRecord),
       error: PermissionDenied,

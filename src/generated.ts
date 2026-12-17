@@ -272,12 +272,12 @@ export type Job = {
   pages: string | null;
   part_count: number | null;
   parts_done: number;
-  index_when_done: boolean;
   searchable_run: number | null;
   source_job_id: string | null;
   created_by: string;
   api_key_id: string | null;
   created_at: string;
+  run_started_at: string | null;
   ended_at: string | null;
   delete_after: string | null;
 };
@@ -286,15 +286,6 @@ export type JobDownload = {
   file: "source" | "document_json" | "document_md" | "vectors";
   url: string;
   expires_at: string;
-};
-export type AlreadyIndexedEncoded = {
-  detail: string;
-  instance?: string;
-  code: "already_indexed";
-  request_id: string;
-  type: "https://api.felixresearch.com/problems/already_indexed";
-  status?: 409;
-  title?: "The document is already indexed";
 };
 export type IdempotencyKeyReusedEncoded = {
   detail: string;
@@ -320,7 +311,6 @@ export type JobInput =
       model: "felix-ocr-1";
       file_name: string;
       pages?: string;
-      index_when_done?: boolean;
     }
   | {
       kind: "embedding";
@@ -328,14 +318,17 @@ export type JobInput =
       idempotency_key: string;
       model: "felix-embed-1";
       file_name: string;
-    }
-  | {
-      kind: "indexing";
-      idempotency_key: string;
-      model: "felix-embed-1";
-      source_job_id: string;
     };
 export type JobHint = { project_id: string; kind: "ocr" | "embedding" };
+export type AlreadyIndexedEncoded = {
+  detail: string;
+  instance?: string;
+  code: "already_indexed";
+  request_id: string;
+  type: "https://api.felixresearch.com/problems/already_indexed";
+  status?: 409;
+  title?: "The document is already indexed";
+};
 export type AuditEntry = {
   id: string;
   created_at: string;
@@ -411,7 +404,7 @@ export type ApiKey = {
   name: string;
   prefix: string;
   scopes: Array<
-    "ocr" | "embed" | "search" | "members:write" | "webhooks:write"
+    "ocr" | "embed" | "index" | "search" | "members:write" | "webhooks:write"
   >;
   projects: Array<ApiKeyProject>;
   created_by: string;
@@ -429,7 +422,7 @@ export type NewApiKey = {
   name: string;
   prefix: string;
   scopes: Array<
-    "ocr" | "embed" | "search" | "members:write" | "webhooks:write"
+    "ocr" | "embed" | "index" | "search" | "members:write" | "webhooks:write"
   >;
   projects: Array<ApiKeyProject>;
   created_by: string;
@@ -442,7 +435,7 @@ export type NewApiKey = {
 export type ApiKeyInput = {
   name: string;
   scopes: Array<
-    "ocr" | "embed" | "search" | "members:write" | "webhooks:write"
+    "ocr" | "embed" | "index" | "search" | "members:write" | "webhooks:write"
   >;
   projects: Array<ApiKeyProject>;
   expires_at?: string;
@@ -732,8 +725,8 @@ export type Problem =
   | GrantLengthNotAllowedEncoded
   | InsufficientCreditsEncoded
   | OrganisationSuspendedEncoded
-  | AlreadyIndexedEncoded
   | IdempotencyKeyReusedEncoded
+  | AlreadyIndexedEncoded
   | WebhookUrlRefusedEncoded
   | WebhookLimitReachedEncoded
   | RoleInUseEncoded
@@ -781,7 +774,7 @@ export type Client = {
       query?: { cursor?: string; limit?: string };
       signal?: AbortSignal;
     }): Promise<{ items: Array<Member>; next_cursor: string | null }>;
-    /** POST /v1/invitations */
+    /** POST /v1/members/invitations */
     invite(options: {
       payload: Invitation;
       signal?: AbortSignal;
@@ -868,6 +861,24 @@ export type Client = {
     }): Promise<void>;
   };
   api_keys: {
+    /** GET /v1/access */
+    access(options?: {
+      signal?: AbortSignal;
+    }): Promise<{
+      scopes: Array<
+        | "ocr"
+        | "embed"
+        | "index"
+        | "search"
+        | "members:write"
+        | "webhooks:write"
+      >;
+      projects: Array<{
+        project_id: string;
+        role: "view" | "contribute" | "manage";
+        name: string;
+      }>;
+    }>;
     /** GET /v1/api_keys */
     list(options?: {
       query?: {
@@ -915,13 +926,19 @@ export type Client = {
     }): Promise<WebhookSigningSecret>;
   };
   audit: {
-    /** GET /v1/audit_entries */
+    /** GET /v1/audit */
     list(options?: {
       query?: { cursor?: string; limit?: string };
       signal?: AbortSignal;
     }): Promise<{ items: Array<AuditEntry>; next_cursor: string | null }>;
   };
   jobs: {
+    /** POST /v1/jobs/{job_id}/index */
+    index(options: {
+      params: { job_id: string };
+      payload: { idempotency_key: string };
+      signal?: AbortSignal;
+    }): Promise<{ id: string }>;
     /** POST /v1/jobs/hint */
     hint(options: { payload: JobHint; signal?: AbortSignal }): Promise<void>;
     /** POST /v1/jobs */
@@ -959,7 +976,7 @@ export type Client = {
       params: { job_id: string };
       signal?: AbortSignal;
     }): Promise<Job>;
-    /** POST /v1/jobs/delete */
+    /** POST /v1/jobs/bulk-delete */
     delete_many(options: {
       payload: JobDeletion;
       signal?: AbortSignal;
@@ -996,7 +1013,7 @@ export type Client = {
       query?: { cursor?: string; limit?: string };
       signal?: AbortSignal;
     }): Promise<{ items: Array<CreditEntry>; next_cursor: string | null }>;
-    /** GET /v1/usage */
+    /** GET /v1/credits/usage */
     list_usage(options?: {
       query?: {
         cursor?: string;
@@ -1008,15 +1025,15 @@ export type Client = {
     }): Promise<{ items: Array<UsageRecord>; next_cursor: string | null }>;
   };
   billing: {
-    /** POST /v1/billing/team_plan */
+    /** POST /v1/billing/subscribe */
     take_team_plan(options?: { signal?: AbortSignal }): Promise<StripeHandOff>;
-    /** POST /v1/billing/leave_team_plan */
+    /** POST /v1/billing/cancel */
     leave_team_plan(options?: { signal?: AbortSignal }): Promise<Organisation>;
     /** POST /v1/billing/credit_purchases */
     buy_credits(options?: { signal?: AbortSignal }): Promise<StripeHandOff>;
     /** POST /v1/billing/portal */
     open_portal(options?: { signal?: AbortSignal }): Promise<StripeHandOff>;
-    /** GET /v1/seats */
+    /** GET /v1/billing/seats */
     list_seats(options?: { signal?: AbortSignal }): Promise<Array<Seat>>;
   };
   realtime: {
@@ -1036,7 +1053,7 @@ export const routes = [
     "/v1/organisation/cancel_deletion",
   ],
   ["members", "list", "GET", "/v1/members"],
-  ["members", "invite", "POST", "/v1/invitations"],
+  ["members", "invite", "POST", "/v1/members/invitations"],
   ["members", "update", "PATCH", "/v1/members/{user_id}"],
   ["members", "remove", "DELETE", "/v1/members/{user_id}"],
   ["roles", "list", "GET", "/v1/roles"],
@@ -1067,6 +1084,7 @@ export const routes = [
     "DELETE",
     "/v1/projects/{project_id}/members/{user_id}",
   ],
+  ["api_keys", "access", "GET", "/v1/access"],
   ["api_keys", "list", "GET", "/v1/api_keys"],
   ["api_keys", "create", "POST", "/v1/api_keys"],
   ["api_keys", "revoke", "POST", "/v1/api_keys/{api_key_id}/revoke"],
@@ -1080,7 +1098,8 @@ export const routes = [
     "POST",
     "/v1/webhooks/{webhook_id}/rotate_secret",
   ],
-  ["audit", "list", "GET", "/v1/audit_entries"],
+  ["audit", "list", "GET", "/v1/audit"],
+  ["jobs", "index", "POST", "/v1/jobs/{job_id}/index"],
   ["jobs", "hint", "POST", "/v1/jobs/hint"],
   ["jobs", "create", "POST", "/v1/jobs"],
   ["jobs", "list", "GET", "/v1/jobs"],
@@ -1089,7 +1108,7 @@ export const routes = [
   ["jobs", "list_downloads", "GET", "/v1/jobs/{job_id}/downloads"],
   ["jobs", "cancel", "POST", "/v1/jobs/{job_id}/cancel"],
   ["jobs", "retry", "POST", "/v1/jobs/{job_id}/retry"],
-  ["jobs", "delete_many", "POST", "/v1/jobs/delete"],
+  ["jobs", "delete_many", "POST", "/v1/jobs/bulk-delete"],
   ["jobs", "grant_support", "POST", "/v1/jobs/{job_id}/support_grants"],
   ["jobs", "list_support_grants", "GET", "/v1/jobs/{job_id}/support_grants"],
   [
@@ -1101,12 +1120,12 @@ export const routes = [
   ["search", "search", "POST", "/v1/search"],
   ["credits", "balance", "GET", "/v1/credits"],
   ["credits", "list_entries", "GET", "/v1/credits/entries"],
-  ["credits", "list_usage", "GET", "/v1/usage"],
-  ["billing", "take_team_plan", "POST", "/v1/billing/team_plan"],
-  ["billing", "leave_team_plan", "POST", "/v1/billing/leave_team_plan"],
+  ["credits", "list_usage", "GET", "/v1/credits/usage"],
+  ["billing", "take_team_plan", "POST", "/v1/billing/subscribe"],
+  ["billing", "leave_team_plan", "POST", "/v1/billing/cancel"],
   ["billing", "buy_credits", "POST", "/v1/billing/credit_purchases"],
   ["billing", "open_portal", "POST", "/v1/billing/portal"],
-  ["billing", "list_seats", "GET", "/v1/seats"],
+  ["billing", "list_seats", "GET", "/v1/billing/seats"],
   ["realtime", "create_ticket", "POST", "/v1/realtime/tickets"],
 ] as const;
 export const paged = [

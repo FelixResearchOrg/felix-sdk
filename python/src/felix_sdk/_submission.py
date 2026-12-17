@@ -109,7 +109,6 @@ class JobSubmission(Protocol):
         idempotency_key: str | None = None,
         file_name: str | None = None,
         pages: str | None = None,
-        index_when_done: bool | None = None,
     ) -> t.Job: ...
 
     @overload
@@ -145,7 +144,6 @@ class JobSubmission(Protocol):
         idempotency_key: str | None = None,
         file_name: str | None = None,
         pages: str | None = None,
-        index_when_done: bool | None = None,
     ) -> t.Job | t.NewJob:
         """Submit and upload a file, or pass payload alone to receive a signed form."""
         if payload is not None:
@@ -159,7 +157,6 @@ class JobSubmission(Protocol):
                     idempotency_key,
                     file_name,
                     pages,
-                    index_when_done,
                 )
             ):
                 raise TypeError("Pass payload alone or submit a file")
@@ -187,11 +184,9 @@ class JobSubmission(Protocol):
             )
             if pages is not None:
                 ocr["pages"] = pages
-            if index_when_done is not None:
-                ocr["index_when_done"] = index_when_done
             body = ocr
         else:
-            if pages is not None or index_when_done is not None:
+            if pages is not None:
                 raise TypeError("OCR options cannot be used for embeddings")
             body = t.JobInputVariant2(
                 kind="embedding",

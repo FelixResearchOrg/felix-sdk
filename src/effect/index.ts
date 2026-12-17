@@ -248,3 +248,104 @@ export function createClient({
       ),
   }).pipe(Effect.provide(FetchHttpClient.layer));
 }
+import { operations } from "./operations.js";
+import {
+  configuration,
+  ocrInput,
+  embedInput,
+  searchInput,
+  type FelixOptions,
+  type OcrOptions,
+  type SearchOptions,
+  type SubmitOptions,
+} from "../config.js";
+export { progress } from "../results.js";
+import { download as streamFile } from "../results.js";
+/** Stream one signed download, cancelling the reader when the consumer stops. */
+export const download = (...args: Parameters<typeof streamFile>) =>
+  Stream.unwrap(
+    Effect.tryPromise((signal) =>
+      streamFile(
+        args[0],
+        args[1],
+        args[2] ? AbortSignal.any([args[2], signal]) : signal,
+      ),
+    ).pipe(
+      Effect.map((body) =>
+        Stream.fromReadableStream({
+          evaluate: () => body,
+          onError: (error) => error,
+        }),
+      ),
+    ),
+  );
+export type { FelixOptions, OcrOptions, SubmitOptions, SearchOptions };
+
+/** Bind a decoded client without sharing mutable project selection. */
+type Scoped = ReturnType<typeof bindings> & { project(id: string): Scoped };
+/** Construct the reusable project selector without changing the request environment. */
+function scoped(raw: Client, projectId?: string): Scoped {
+  return {
+    ...bindings(raw, projectId),
+    project: (id: string) => scoped(raw, id),
+  };
+}
+/** Add high-level calls to each bound project. */
+function bindings(raw: Client, projectId?: string) {
+  return {
+    ...operations(raw, projectId),
+    raw,
+    /** Read the calling key's current grants. */
+    access: () => raw.api_keys.access(),
+    /** Keep one idempotency key across repeated executions of this effect. */
+    ocr(file: Blob | string, options: Omit<OcrOptions, "signal"> = {}) {
+      const key = options.idempotencyKey ?? crypto.randomUUID();
+      return Effect.tryPromise(() =>
+        ocrInput(file, { ...options, idempotencyKey: key }, projectId),
+      ).pipe(
+        Effect.flatMap((input) => raw.jobs.create(input)),
+        Effect.map((job) => job.id),
+      );
+    },
+    /** Submit ordered texts or an embedding file. */
+    embed(
+      text: string | readonly string[] | Blob,
+      options: Omit<SubmitOptions, "signal"> = {},
+    ) {
+      const key = options.idempotencyKey ?? crypto.randomUUID();
+      return Effect.try(() =>
+        embedInput(text, { ...options, idempotencyKey: key }, projectId),
+      ).pipe(
+        Effect.flatMap((input) => raw.jobs.create(input)),
+        Effect.map((job) => job.id),
+      );
+    },
+    /** Index a completed OCR job explicitly. */
+    index(jobId: string, options: { idempotencyKey?: string } = {}) {
+      return raw.jobs
+        .index({
+          params: { job_id: jobId },
+          payload: {
+            idempotency_key: options.idempotencyKey ?? crypto.randomUUID(),
+          },
+        })
+        .pipe(Effect.map((value) => value.id));
+    },
+    /** Search published documents inside the selected project. */
+    search(query: string, options: SearchOptions = {}) {
+      return Effect.try(() => searchInput(query, options, projectId)).pipe(
+        Effect.flatMap((payload) => raw.search.search({ payload })),
+      );
+    },
+  };
+}
+/** Resolve environment configuration and create an Effect-native project client. */
+export function createFelix(options: Omit<FelixOptions, "fetch"> = {}) {
+  return Effect.try(() => configuration(options)).pipe(
+    Effect.flatMap((config) =>
+      createClient({ ...config, token: config.apiKey }).pipe(
+        Effect.map((api) => scoped(api, config.projectId)),
+      ),
+    ),
+  );
+}
