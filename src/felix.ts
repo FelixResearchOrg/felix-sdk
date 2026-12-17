@@ -13,7 +13,7 @@ import { operations } from "./operations.js";
 import { download, progress } from "./results.js";
 
 export interface Felix extends ReturnType<typeof operations> {}
-/** A client bound to an API origin and optionally one default project. */
+/** A client bound to an API origin with an optional project filter for reads. */
 export class Felix {
   readonly #settings: ReturnType<typeof configuration>;
   readonly raw: ReturnType<typeof createClient>;
@@ -23,7 +23,7 @@ export class Felix {
     this.raw = createClient({ ...config, token: config.apiKey });
     Object.assign(this, operations(this.raw, config.projectId));
   }
-  /** Create an independent client for another project without changing concurrent calls. */
+  /** Filter reads by project without changing the submission destination. */
   project(projectId: string) {
     return new Felix({ ...this.#settings, projectId });
   }
@@ -32,17 +32,14 @@ export class Felix {
     return this.raw.api_keys.access();
   }
   /** Upload one document and return its job ID as soon as storage accepts the file. */
-  async ocr(file: Blob | string, options: OcrOptions = {}) {
-    const input = await ocrInput(file, options, this.#settings.projectId);
+  async ocr(file: Blob | string, options: OcrOptions) {
+    const input = await ocrInput(file, options);
     return (await this.raw.jobs.create({ ...input, signal: options.signal }))
       .id;
   }
   /** Upload one or many texts, preserving input order and duplicate rows. */
-  async embed(
-    text: string | readonly string[] | Blob,
-    options: SubmitOptions = {},
-  ) {
-    const input = embedInput(text, options, this.#settings.projectId);
+  async embed(text: string | readonly string[] | Blob, options: SubmitOptions) {
+    const input = embedInput(text, options);
     return (await this.raw.jobs.create({ ...input, signal: options.signal }))
       .id;
   }

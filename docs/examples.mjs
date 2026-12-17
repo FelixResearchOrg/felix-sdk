@@ -91,15 +91,15 @@ export const descriptions = {
   "jobs.hint":
     "Send a hint as soon as a valid file is selected. Start the upload independently.",
   "jobs.create":
-    "Use client.ocr for a document or client.embed for text. Each uploads its input and returns the job ID. With HTTP, post the returned fields and then the file to the signed URL. Reuse the same idempotency key and identical input after an uncertain response.",
+    "Pass a project ID on every call to client.ocr for documents or client.embed for text. Each uploads its input and returns the job ID. With HTTP, post the returned fields and then the file to the signed URL. Reuse the same idempotency key and identical input after an uncertain response.",
   "jobs.list":
     "List the jobs this caller can see. Filter by project to narrow the results.",
   "jobs.get":
-    "Read current progress, status and the run number. Treat this response as authoritative after reconnecting.",
+    "Check status, progress and the current run. This response contains job metadata only. To read the OCR document, use client.jobs.result(jobId) in the SDK or GET /v1/jobs/{job_id}/downloads over HTTP.",
   "jobs.delete":
     "Delete the job and schedule removal of its files. This cannot be undone.",
   "jobs.list_downloads":
-    "Fetch short-lived download URLs. Check the producing run before using results during a retry. The shared source has a null run. Request fresh links when they expire.",
+    "Fetch short-lived download URLs. For OCR, download document_json or document_md from its signed URL without sending your Felix API key. Match the file’s run to the job’s current run. The shared source has a null run. Request fresh links when they expire.",
   "jobs.cancel":
     "Request cancellation. Read the final outcome before deciding what work was billed.",
   "jobs.retry":
@@ -128,6 +128,30 @@ export const descriptions = {
   "realtime.create_ticket":
     "Request a single-use WebSocket ticket. Connect promptly, discard it and request a new one on reconnect.",
 };
+/** Convert wire names to the JavaScript client spelling. */
+export function camel(name) {
+  return name.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
+}
+
+/** Derive the example method and searchable names from the same SDK mapping. */
+function facade(key, python) {
+  const special = {
+    "api_keys.access": "access",
+    "jobs.index": "index",
+    "jobs.create": "ocr",
+    "jobs.hint": "raw.jobs.hint",
+    "search.search": "search",
+  };
+  return special[key] ?? (python ? key : camel(key));
+}
+
+/** Include both public facades and the raw operation, even when names overlap. */
+export function sdkNames(key) {
+  return [
+    ...new Set([facade(key, false), facade(key, true), "raw." + key]),
+  ].map((name) => "client." + name);
+}
+
 /** Build one call from the same operation metadata used to generate the clients. */
 export function example(op, lang) {
   const { operationId: key, parameters, path, verb } = op;
@@ -160,23 +184,17 @@ export function example(op, lang) {
     : lang === "effect"
       ? "yield* client."
       : "await client.";
-  const camel = (name) => name.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
   const args = Object.values(params).map(show);
   const body = { ...inputs[key] };
-  let method = python ? key : camel(key);
-  if (key === "api_keys.access") method = "access";
-  if (key === "jobs.index") method = "index";
+  const method = facade(key, python);
   if (key === "jobs.create") {
-    method = "ocr";
     args.push(show(body.file_name));
     for (const k of ["kind", "model", "file_name"]) delete body[k];
   }
   if (key === "jobs.hint") {
-    method = "raw.jobs.hint";
     args.push(python ? "payload=" + show(body) : show({ payload: body }));
   } else {
     if (key === "search.search") {
-      method = "search";
       args.push(show(body.query));
       delete body.query;
     }
@@ -211,13 +229,15 @@ export function quickstart(ops) {
     typescript: `import { Felix } from 'felix-sdk'
 
 const client = new Felix()
-const jobId = await client.ocr('notes.pdf')
+const projectId = '${project_id}' // Replace with your project ID
+const jobId = await client.ocr('notes.pdf', { projectId })
 const result = await client.jobs.result(jobId)
 console.log(result.outcome)`,
     python: `from felix_sdk import Felix
 
 client = Felix()
-job_id = client.ocr("notes.pdf")
+project_id = "${project_id}"  # Replace with your project ID
+job_id = client.ocr("notes.pdf", project_id=project_id)
 result = client.jobs.result(job_id)
 print(result.outcome)`,
     effect: `import { Effect } from 'effect'
@@ -225,7 +245,8 @@ import { createFelix } from 'felix-sdk/effect'
 
 const submit = Effect.gen(function* () {
   const client = yield* createFelix()
-  const jobId = yield* client.ocr('notes.pdf')
+  const projectId = '${project_id}' // Replace with your project ID
+  const jobId = yield* client.ocr('notes.pdf', { projectId })
   return yield* client.jobs.result(jobId)
 })
 const result = await Effect.runPromise(submit)

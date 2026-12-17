@@ -4,10 +4,11 @@ import type { SearchInput } from "./generated.js";
 
 export interface FelixOptions extends Partial<Omit<Options, "token">> {
   apiKey?: string;
+  /** Filter search, jobs and usage reads. Submissions always require their own ID. */
   projectId?: string;
 }
 export interface SubmitOptions {
-  projectId?: string;
+  projectId: string;
   fileName?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
@@ -50,10 +51,10 @@ export function configuration(options: FelixOptions) {
 }
 
 /** Require a destination before opening a file or starting any work. */
-function project(options: SubmitOptions, projectId?: string) {
-  const id = options.projectId ?? projectId;
-  if (!id?.trim())
-    throw new TypeError("Set FELIX_PROJECT_ID or pass projectId");
+function project(options: SubmitOptions) {
+  const id = options?.projectId;
+  if (typeof id !== "string" || !id.trim())
+    throw new TypeError("Pass projectId on every OCR or embedding submission");
   return {
     project_id: id,
     idempotency_key: options.idempotencyKey,
@@ -65,9 +66,8 @@ function project(options: SubmitOptions, projectId?: string) {
 export async function ocrInput(
   file: Blob | string,
   options: OcrOptions,
-  projectId?: string,
 ): Promise<FileJob> {
-  const fields = project(options, projectId);
+  const fields = project(options);
   options.signal?.throwIfAborted();
   if (typeof file === "string") {
     const node = runtime();
@@ -85,9 +85,8 @@ export async function ocrInput(
 export function embedInput(
   text: string | readonly string[] | Blob,
   options: SubmitOptions,
-  projectId?: string,
 ): FileJob {
-  const fields = project(options, projectId);
+  const fields = project(options);
   return text instanceof Blob
     ? { kind: "embedding", file: text, ...fields }
     : {
