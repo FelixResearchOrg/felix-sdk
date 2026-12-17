@@ -6,20 +6,21 @@
 
 Install the source preview from the repository root with `python -m pip install ./python`. This preview has not been published to PyPI.
 
-Set `FELIX_API_KEY` and `FELIX_PROJECT_ID` on your server. The default origin is `https://api.cloud.felixresearch.com`. Override it with `FELIX_BASE_URL` without `/v1`. Explicit options take priority. Use `client.project(id)` for an independent project or pass `project_id` to an upload.
+Set `FELIX_API_KEY` on your server. The default origin is `https://api.cloud.felixresearch.com`. Override it with `FELIX_BASE_URL` without `/v1`. Explicit options take priority. Pass `project_id` on every call to `client.ocr` and `client.embed`. The client’s project setting, `client.project(id)` and `FELIX_PROJECT_ID` only filter searches, job lists and usage lists. Find the project by name in `client.access()["projects"]` and use its `project_id` in the example below.
 
 ```python
 from felix_sdk import Felix, progress
 
 client = Felix()
-grants = client.access()
-job_id = client.ocr("notes.pdf")
+print(client.access()["projects"])  # Choose a project where the key can contribute
+project_id = "019afc3e-8c4b-7d2a-9f3e-2b6c1d0e4f5b"  # Replace with your project ID
+job_id = client.ocr("notes.pdf", project_id=project_id)
 print(progress(client.jobs.get(job_id)))
 result = client.jobs.result(job_id)
 if result.document is not None:
-    print(result.document["failed"])
+    print(result.document["pages"], result.document["failed"])
 markdown = client.jobs.result(job_id, output="markdown")
-batch_id = client.embed(["First", "Second"])
+batch_id = client.embed(["First", "Second"], project_id=project_id)
 batch = client.jobs.result(batch_id)
 if batch.summary is not None and batch.vectors is not None:
     print(batch.summary["missing"], len(batch.vectors))

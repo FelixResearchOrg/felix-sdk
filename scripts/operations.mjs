@@ -213,7 +213,7 @@ export async function operations(spec, metadata) {
       'import {encode,type Input} from "' +
         (effect ? "../" : "./") +
         'fields.js";',
-      "/** Bind the same documented operations to one immutable project default. */",
+      "/** Apply the client project filter to job and usage lists. */",
       "export function operations(api:Client, projectId?:string){return {",
     ];
     for (const [group, methods] of groups) {

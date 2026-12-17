@@ -1,17 +1,19 @@
 """Project-scoped operations for applications."""
 
 from __future__ import annotations
+
 from collections.abc import Sequence
 from os import environ
 from pathlib import Path
 from typing import BinaryIO, cast
 from uuid import uuid4
-from .client import Client, Operations
+
 from . import types as t
+from .client import Client, Operations
 
 
 class Felix(Operations):
-    """A client with an optional default project. No mutable global client state."""
+    """A client with an optional project filter for reads. No mutable global client state."""
 
     def __init__(
         self,
@@ -41,18 +43,11 @@ class Felix(Operations):
         super().__init__(self.raw, self._project_id)
 
     def project(self, project_id: str) -> Felix:
-        """Share the transport while binding a new default for subsequent calls."""
+        """Share the transport while filtering reads by project."""
         scoped = Felix.__new__(Felix)
         scoped.raw, scoped._project_id = self.raw, project_id
         Operations.__init__(scoped, self.raw, project_id)
         return scoped
-
-    def _destination(self, project_id: str | None) -> str:
-        """Require an explicit destination for every upload."""
-        value = self._project_id if project_id is None else project_id
-        if not value or not value.strip():
-            raise ValueError("Set FELIX_PROJECT_ID or pass project_id")
-        return value
 
     def access(self) -> t.ApiKeysAccessResponse:
         """Read only this API key's effective scopes and granted projects."""
@@ -62,7 +57,7 @@ class Felix(Operations):
         self,
         file: str | Path | bytes | BinaryIO,
         *,
-        project_id: str | None = None,
+        project_id: str,
         file_name: str | None = None,
         pages: str | None = None,
         idempotency_key: str | None = None,
@@ -71,7 +66,7 @@ class Felix(Operations):
         return self.raw.jobs.create(
             kind="ocr",
             file=file,
-            project_id=self._destination(project_id),
+            project_id=project_id,
             file_name=file_name,
             pages=pages,
             idempotency_key=idempotency_key,
@@ -81,23 +76,22 @@ class Felix(Operations):
         self,
         text: str | Sequence[str] | Path | bytes | BinaryIO,
         *,
-        project_id: str | None = None,
+        project_id: str,
         file_name: str | None = None,
         idempotency_key: str | None = None,
     ) -> str:
         """A string is one input. Use Path for a file or a sequence for multiple rows."""
-        project = self._destination(project_id)
         if isinstance(text, (Path, bytes)) or hasattr(text, "read"):
             return self.raw.jobs.create(
                 kind="embedding",
-                project_id=project,
+                project_id=project_id,
                 file=cast(Path | bytes | BinaryIO, text),
                 file_name=file_name,
                 idempotency_key=idempotency_key,
             )["id"]
         return self.raw.jobs.create(
             kind="embedding",
-            project_id=project,
+            project_id=project_id,
             texts=[text] if isinstance(text, str) else text,
             file_name=file_name,
             idempotency_key=idempotency_key,

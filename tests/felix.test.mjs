@@ -72,8 +72,8 @@ for (const native of [false, true]) {
         (await run(client.access())).projects[0].name,
         "Field research",
       );
-      assert.equal(await run(second.ocr("LICENSE")), id);
-      assert.equal(await run(client.embed("one")), id);
+      assert.equal(await run(second.ocr("LICENSE", { projectId: id })), id);
+      assert.equal(await run(client.embed("one", { projectId: other })), id);
       assert.equal(
         await run(client.embed(["a", "b", "a"], { projectId: other })),
         id,
@@ -83,7 +83,7 @@ for (const native of [false, true]) {
       const submissions = calls.filter((c) => c.body?.model);
       assert.deepEqual(
         submissions.map((c) => c.body.project_id),
-        [other, id, other],
+        [id, other, other],
       );
       assert.equal(submissions[0].body.file_name, "LICENSE");
       assert.ok(
@@ -111,6 +111,53 @@ for (const native of [false, true]) {
     },
   );
   test(
+    name +
+      " requires a project on each submission before reading files or sending requests",
+    async (t) => {
+      const fetch = t.mock.method(globalThis, "fetch", async () => {
+        throw new Error("Unexpected request");
+      });
+      // Effect preserves input validation errors as the cause of an UnknownError.
+      const missingProject = native
+        ? {
+            cause: new TypeError(
+              "Pass projectId on every OCR or embedding submission",
+            ),
+          }
+        : /projectId/;
+      const previous = process.env.FELIX_PROJECT_ID;
+      process.env.FELIX_PROJECT_ID = other;
+      try {
+        for (const settings of [config, { ...config, projectId: undefined }]) {
+          const client = native
+            ? await run(createFelix(settings))
+            : new Felix(settings);
+          for (const target of [client, client.project(id)]) {
+            for (const options of [
+              undefined,
+              {},
+              { projectId: " " },
+              { projectId: null },
+            ]) {
+              await assert.rejects(
+                run(target.ocr("missing.pdf", options)),
+                missingProject,
+              );
+              await assert.rejects(
+                run(target.embed("text", options)),
+                missingProject,
+              );
+            }
+          }
+        }
+        assert.equal(fetch.mock.callCount(), 0);
+      } finally {
+        if (previous === undefined) delete process.env.FELIX_PROJECT_ID;
+        else process.env.FELIX_PROJECT_ID = previous;
+      }
+    },
+  );
+  test(
     name + " fetches exactly the requested OCR representation",
     async (t) => {
       const files = [];
@@ -128,7 +175,12 @@ for (const native of [false, true]) {
       const client = native
         ? await run(createFelix(config))
         : new Felix(config);
+      const job = await run(client.jobs.get(id));
+      assert.equal(job.status, "completed");
+      assert.equal("document" in job, false);
+      assert.equal(files.length, 0);
       const json = await run(client.jobs.result(id));
+      assert.deepEqual(json.document, { pages: [], failed: [] });
       assert.equal(json.output, "json");
       assert.equal("markdown" in json, false);
       assert.equal(files.length, 1);

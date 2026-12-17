@@ -164,7 +164,7 @@ class JobSubmission(Protocol):
         if (
             (file is None) == (texts is None)
             or (texts is not None and kind != "embedding")
-            or not project_id
+            or not isinstance(project_id, str)
             or not project_id.strip()
             or kind not in ("ocr", "embedding")
         ):

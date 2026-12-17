@@ -298,10 +298,10 @@ function bindings(raw: Client, projectId?: string) {
     /** Read the calling key's current grants. */
     access: () => raw.api_keys.access(),
     /** Keep one idempotency key across repeated executions of this effect. */
-    ocr(file: Blob | string, options: Omit<OcrOptions, "signal"> = {}) {
-      const key = options.idempotencyKey ?? crypto.randomUUID();
+    ocr(file: Blob | string, options: Omit<OcrOptions, "signal">) {
+      const key = options?.idempotencyKey ?? crypto.randomUUID();
       return Effect.tryPromise(() =>
-        ocrInput(file, { ...options, idempotencyKey: key }, projectId),
+        ocrInput(file, { ...options, idempotencyKey: key }),
       ).pipe(
         Effect.flatMap((input) => raw.jobs.create(input)),
         Effect.map((job) => job.id),
@@ -310,11 +310,11 @@ function bindings(raw: Client, projectId?: string) {
     /** Submit ordered texts or an embedding file. */
     embed(
       text: string | readonly string[] | Blob,
-      options: Omit<SubmitOptions, "signal"> = {},
+      options: Omit<SubmitOptions, "signal">,
     ) {
-      const key = options.idempotencyKey ?? crypto.randomUUID();
+      const key = options?.idempotencyKey ?? crypto.randomUUID();
       return Effect.try(() =>
-        embedInput(text, { ...options, idempotencyKey: key }, projectId),
+        embedInput(text, { ...options, idempotencyKey: key }),
       ).pipe(
         Effect.flatMap((input) => raw.jobs.create(input)),
         Effect.map((job) => job.id),

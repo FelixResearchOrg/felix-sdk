@@ -18,38 +18,39 @@ In your application, install the resulting archive with `npm install /path/to/fe
 
 ## Your first project
 
-Set `FELIX_API_KEY` and `FELIX_PROJECT_ID` on your server. The default origin is `https://api.cloud.felixresearch.com`. Use `FELIX_BASE_URL` for another environment, without `/v1`. Explicit `apiKey`, `projectId`, `baseUrl` and `realtimeUrl` options take precedence over the environment. Keep keys out of client bundles, logs and source control.
+Set `FELIX_API_KEY` on your server. The default origin is `https://api.cloud.felixresearch.com`. Use `FELIX_BASE_URL` for another environment, without `/v1`. Explicit `apiKey`, `projectId`, `baseUrl` and `realtimeUrl` options take precedence over the environment. Keep keys out of client bundles, logs and source control.
 
 ```ts
 import { Felix, progress } from "felix-sdk"
 
 const client = new Felix()
-const { scopes, projects } = await client.access()
-const reports = client.project("019afc3e-8c4b-7d2a-9f3e-2b6c1d0e4f5b")
+const { projects } = await client.access()
+console.log(projects) // Choose a project where the key can contribute
 ```
 
-Access discovery is key-only and reports named project grants and effective scopes. A project client is independent. Set `projectId` on a submission to override its default. A contribution grant and `ocr` or `embed` scope are needed to upload.
+Pass `projectId` on every call to `client.ocr` and `client.embed`. The client’s project setting, `client.project(id)` and `FELIX_PROJECT_ID` only filter searches, job lists and usage lists. Call `client.access()` with your API key, find the project by name and copy its `project_id` into the examples below. The key needs a `contribute` or `manage` role and the `ocr` or `embed` scope for the job.
 
 ## Submit, check or wait
 
 ```ts
-const jobId = await client.ocr("notes.pdf", { pages: "1-3,7" })
+const projectId = "019afc3e-8c4b-7d2a-9f3e-2b6c1d0e4f5b" // Replace with your project ID
+const jobId = await client.ocr("notes.pdf", { projectId, pages: "1-3,7" })
 const job = await client.jobs.get(jobId)
 console.log(progress(job))
 
 const result = await client.jobs.result(jobId)
 if (result.outcome !== "unsuccessful" && result.kind === "ocr" && result.output === "json") {
-  console.log(result.document.failed)
+  console.log(result.document.pages, result.document.failed)
 }
 const markdown = await client.jobs.result(jobId, { output: "markdown" })
-const batchId = await client.embed(["First", "Second", "First"])
+const batchId = await client.embed(["First", "Second", "First"], { projectId })
 const batch = await client.jobs.result(batchId)
 if (batch.outcome !== "unsuccessful" && batch.kind === "embedding") {
   console.log(batch.summary.missing, batch.vectors.length)
 }
 ```
 
-Submission returns the job ID after signed upload. Use a path in Node.js 22.3+ or a File or Blob. Node opens a file-backed Blob, so keep the original file unchanged until upload finishes. `embed("one text")` treats a string as one row. A batch accepts up to 10,000 nonblank strings without line breaks, or a UTF-8 Blob with one input per line. Missing vectors retain their positions as NaNs.
+Submission returns the job ID after signed upload. Use a path in Node.js 22.3+ or a File or Blob. Node opens a file-backed Blob, so keep the original file unchanged until upload finishes. `client.embed("one text", { projectId })` treats a string as one row. A batch accepts up to 10,000 nonblank strings without line breaks, or a UTF-8 Blob with one input per line. Missing vectors retain their positions as NaNs.
 
 `jobs.result` waits up to five minutes by default. Set `timeoutMs`, `signal` or `onProgress` as needed. A stopped wait leaves processing alone. OCR downloads one format at a time. To stream an individual file, use `download(link, job.run)` with a result from `client.jobs.listDownloads(jobId)`. The shared source file has a null run. A mismatched run raises an error.
 
@@ -61,7 +62,8 @@ import { createFelix } from "felix-sdk/effect"
 
 const program = Effect.gen(function* () {
   const client = yield* createFelix()
-  const id = yield* client.ocr("notes.pdf")
+  const projectId = "019afc3e-8c4b-7d2a-9f3e-2b6c1d0e4f5b" // Replace with your project ID
+  const id = yield* client.ocr("notes.pdf", { projectId })
   return yield* client.jobs.result(id)
 })
 const result = await Effect.runPromise(program)

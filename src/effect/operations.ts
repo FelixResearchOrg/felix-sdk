@@ -1,7 +1,7 @@
 // Generated from the public API.
 import type { Client } from "./index.js";
 import { encode, type Input } from "../fields.js";
-/** Bind the same documented operations to one immutable project default. */
+/** Apply the client project filter to job and usage lists. */
 export function operations(api: Client, projectId?: string) {
   return {
     me: {

@@ -5,7 +5,7 @@ import { Api } from "felix-sdk/effect";
 import { outputs } from "../docs/outputs.mjs";
 
 /** Match the Node console's native value notation without truncating nested fields. */
-function display(value) {
+export function display(value) {
   return inspect(value, {
     depth: null,
     colors: false,
@@ -23,7 +23,7 @@ function nativeResult(key, value) {
 }
 
 /** Render each native Python result with the standard library. */
-function pythonResults() {
+export function pythonResults(values) {
   const program = `
 import json, pprint, sys
 values = json.load(sys.stdin)
@@ -32,14 +32,7 @@ json.dump({key: pprint.pformat(value, width=56, sort_dicts=False)
 `;
   return JSON.parse(
     execFileSync("python3", ["-I", "-c", program], {
-      input: JSON.stringify(
-        Object.fromEntries(
-          Object.entries(outputs).map(([key, value]) => [
-            key,
-            nativeResult(key, value),
-          ]),
-        ),
-      ),
+      input: JSON.stringify(values),
       encoding: "utf8",
     }),
   );
@@ -47,7 +40,14 @@ json.dump({key: pprint.pformat(value, width=56, sort_dicts=False)
 
 /** Use the public success schemas so native timestamps and credit amounts follow the SDK. */
 export function referenceResults() {
-  const python = pythonResults();
+  const python = pythonResults(
+    Object.fromEntries(
+      Object.entries(outputs).map(([key, value]) => [
+        key,
+        nativeResult(key, value),
+      ]),
+    ),
+  );
   const results = {};
   for (const [group, api] of Object.entries(Api.groups)) {
     for (const [name, endpoint] of Object.entries(api.endpoints)) {
