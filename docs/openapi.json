@@ -652,7 +652,7 @@
         }
       }
     },
-    "/v1/invitations": {
+    "/v1/members/invitations": {
       "post": {
         "tags": [
           "members"
@@ -2690,6 +2690,164 @@
         }
       }
     },
+    "/v1/access": {
+      "get": {
+        "tags": [
+          "api_keys"
+        ],
+        "operationId": "api_keys.access",
+        "parameters": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ocr",
+                          "embed",
+                          "index",
+                          "search",
+                          "members:write",
+                          "webhooks:write"
+                        ]
+                      },
+                      "uniqueItems": true
+                    },
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "project_id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "view",
+                              "contribute",
+                              "manage"
+                            ]
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100,
+                            "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$"
+                          }
+                        },
+                        "required": [
+                          "project_id",
+                          "role",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "scopes",
+                    "projects"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this | The organisation is being deleted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PermissionDeniedEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OrganisationBeingDeletedEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedEncoded"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something went wrong on our side",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot do this now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "x-access": {
+          "key_only": true,
+          "key_scopes": [
+            "ocr",
+            "embed",
+            "index",
+            "search",
+            "members:write",
+            "webhooks:write"
+          ]
+        }
+      }
+    },
     "/v1/api_keys": {
       "get": {
         "tags": [
@@ -3720,7 +3878,7 @@
         }
       }
     },
-    "/v1/audit_entries": {
+    "/v1/audit": {
       "get": {
         "tags": [
           "audit"
@@ -3857,6 +4015,191 @@
         },
         "x-access": {
           "permission": "audit:read"
+        }
+      }
+    },
+    "/v1/jobs/{job_id}/index": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "operationId": "jobs.index",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthenticatedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not do this | The organisation is suspended | This needs the team plan | The organisation is being deleted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PermissionDeniedEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OrganisationSuspendedEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TeamPlanRequiredEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OrganisationBeingDeletedEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job's status does not allow this | The document is already indexed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WrongJobStatusEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AlreadyIndexedEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The idempotency key was used for a different request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdempotencyKeyReusedEncoded"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedEncoded"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something went wrong on our side",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot do this now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [
+                  "idempotency_key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "x-access": {
+          "key_scopes": [
+            "index"
+          ],
+          "permission": "jobs:run",
+          "project_role": "contribute",
+          "creates_work": true
         }
       }
     },
@@ -4023,7 +4366,7 @@
             }
           },
           "403": {
-            "description": "The caller may not do this | The organisation is suspended | This needs the team plan | The organisation is being deleted",
+            "description": "The caller may not do this | The organisation is suspended | The organisation is being deleted",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4033,9 +4376,6 @@
                     },
                     {
                       "$ref": "#/components/schemas/OrganisationSuspendedEncoded"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TeamPlanRequiredEncoded"
                     },
                     {
                       "$ref": "#/components/schemas/OrganisationBeingDeletedEncoded"
@@ -4051,23 +4391,6 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundEncoded"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The job's status does not allow this | The document is already indexed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/WrongJobStatusEncoded"
-                    },
-                    {
-                      "$ref": "#/components/schemas/AlreadyIndexedEncoded"
-                    }
-                  ]
                 }
               }
             }
@@ -4279,7 +4602,8 @@
         "x-access": {
           "key_scopes": [
             "ocr",
-            "embed"
+            "embed",
+            "index"
           ],
           "permission_for_all": "jobs:read-all"
         }
@@ -4399,7 +4723,8 @@
         "x-access": {
           "key_scopes": [
             "ocr",
-            "embed"
+            "embed",
+            "index"
           ],
           "project_role": "view",
           "permission_for_all": "jobs:read-all"
@@ -4511,7 +4836,8 @@
         "x-access": {
           "key_scopes": [
             "ocr",
-            "embed"
+            "embed",
+            "index"
           ],
           "project_role": "contribute",
           "own_only": true,
@@ -4637,7 +4963,8 @@
         "x-access": {
           "key_scopes": [
             "ocr",
-            "embed"
+            "embed",
+            "index"
           ],
           "project_role": "view",
           "permission_for_all": "jobs:read-all"
@@ -4768,7 +5095,8 @@
         "x-access": {
           "key_scopes": [
             "ocr",
-            "embed"
+            "embed",
+            "index"
           ],
           "project_role": "contribute",
           "own_only": true,
@@ -4913,7 +5241,8 @@
         "x-access": {
           "key_scopes": [
             "ocr",
-            "embed"
+            "embed",
+            "index"
           ],
           "permission": "jobs:run",
           "project_role": "contribute",
@@ -4922,7 +5251,7 @@
         }
       }
     },
-    "/v1/jobs/delete": {
+    "/v1/jobs/bulk-delete": {
       "post": {
         "tags": [
           "jobs"
@@ -5036,7 +5365,8 @@
         "x-access": {
           "key_scopes": [
             "ocr",
-            "embed"
+            "embed",
+            "index"
           ],
           "project_role": "contribute",
           "own_only": true,
@@ -5187,7 +5517,7 @@
             }
           }
         },
-        "description": "Lets Felix staff open this one job for `length_seconds`, from an hour (3600) to a week (604800) inclusive; a length outside that is refused with `grant_length_not_allowed`. The grant's `expires_at` is that long after the request arrives, by the service's clock. A job still waiting for its file is refused with `wrong_job_status`, and one whose content is deleted with `content_deleted`; a job marked as deleted is not found. A grant that would outlast the job's content is given with `expires_at` cut back to the job's `delete_after`.",
+        "description": "Lets Felix staff open this one job for `length_seconds`, from an hour (3600) to a week (604800) inclusive. A length outside that is refused with `grant_length_not_allowed`. The grant's `expires_at` is that long after the request arrives, by the service's clock. A job still waiting for its file is refused with `wrong_job_status`, and one whose content is deleted with `content_deleted`. A job marked as deleted is not found. A grant that would outlast the job's content is given with `expires_at` cut back to the job's `delete_after`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5814,7 +6144,7 @@
         }
       }
     },
-    "/v1/usage": {
+    "/v1/credits/usage": {
       "get": {
         "tags": [
           "credits"
@@ -5972,7 +6302,7 @@
         }
       }
     },
-    "/v1/billing/team_plan": {
+    "/v1/billing/subscribe": {
       "post": {
         "tags": [
           "billing"
@@ -6078,7 +6408,7 @@
         }
       }
     },
-    "/v1/billing/leave_team_plan": {
+    "/v1/billing/cancel": {
       "post": {
         "tags": [
           "billing"
@@ -6387,7 +6717,7 @@
         }
       }
     },
-    "/v1/seats": {
+    "/v1/billing/seats": {
       "get": {
         "tags": [
           "billing"
@@ -8020,9 +8350,6 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
-          "index_when_done": {
-            "type": "boolean"
-          },
           "searchable_run": {
             "anyOf": [
               {
@@ -8064,6 +8391,16 @@
           "created_at": {
             "type": "string"
           },
+          "run_started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ended_at": {
             "anyOf": [
               {
@@ -8100,12 +8437,12 @@
           "pages",
           "part_count",
           "parts_done",
-          "index_when_done",
           "searchable_run",
           "source_job_id",
           "created_by",
           "api_key_id",
           "created_at",
+          "run_started_at",
           "ended_at",
           "delete_after"
         ],
@@ -8147,52 +8484,6 @@
           "file",
           "url",
           "expires_at"
-        ],
-        "additionalProperties": false
-      },
-      "AlreadyIndexedEncoded": {
-        "type": "object",
-        "properties": {
-          "detail": {
-            "type": "string"
-          },
-          "instance": {
-            "type": "string"
-          },
-          "code": {
-            "type": "string",
-            "enum": [
-              "already_indexed"
-            ]
-          },
-          "request_id": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "https://api.felixresearch.com/problems/already_indexed"
-            ]
-          },
-          "status": {
-            "type": "number",
-            "enum": [
-              409
-            ]
-          },
-          "title": {
-            "type": "string",
-            "enum": [
-              "The document is already indexed"
-            ]
-          }
-        },
-        "required": [
-          "detail",
-          "code",
-          "request_id",
-          "type"
         ],
         "additionalProperties": false
       },
@@ -8332,9 +8623,6 @@
               "pages": {
                 "type": "string",
                 "maxLength": 115000
-              },
-              "index_when_done": {
-                "type": "boolean"
               }
             },
             "required": [
@@ -8388,43 +8676,6 @@
               "file_name"
             ],
             "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "indexing"
-                ]
-              },
-              "idempotency_key": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 255
-              },
-              "model": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "felix-embed-1"
-                    ]
-                  }
-                ]
-              },
-              "source_job_id": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-              }
-            },
-            "required": [
-              "kind",
-              "idempotency_key",
-              "model",
-              "source_job_id"
-            ],
-            "additionalProperties": false
           }
         ]
       },
@@ -8446,6 +8697,52 @@
         "required": [
           "project_id",
           "kind"
+        ],
+        "additionalProperties": false
+      },
+      "AlreadyIndexedEncoded": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "already_indexed"
+            ]
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "https://api.felixresearch.com/problems/already_indexed"
+            ]
+          },
+          "status": {
+            "type": "number",
+            "enum": [
+              409
+            ]
+          },
+          "title": {
+            "type": "string",
+            "enum": [
+              "The document is already indexed"
+            ]
+          }
+        },
+        "required": [
+          "detail",
+          "code",
+          "request_id",
+          "type"
         ],
         "additionalProperties": false
       },
@@ -8901,6 +9198,7 @@
               "enum": [
                 "ocr",
                 "embed",
+                "index",
                 "search",
                 "members:write",
                 "webhooks:write"
@@ -9011,6 +9309,7 @@
               "enum": [
                 "ocr",
                 "embed",
+                "index",
                 "search",
                 "members:write",
                 "webhooks:write"
@@ -9096,6 +9395,7 @@
               "enum": [
                 "ocr",
                 "embed",
+                "index",
                 "search",
                 "members:write",
                 "webhooks:write"

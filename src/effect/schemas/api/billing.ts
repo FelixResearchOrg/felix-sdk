@@ -24,13 +24,13 @@ export const Seat = Schema.Struct({
 const billing = access({ permission: "billing:manage" });
 export const BillingGroup = HttpApiGroup.make("billing")
   .add(
-    HttpApiEndpoint.post("take_team_plan", "/billing/team_plan", {
+    HttpApiEndpoint.post("take_team_plan", "/billing/subscribe", {
       success: StripeHandOff,
       error: [PermissionDenied, AlreadyOnTeamPlan, Unavailable],
     }).annotateMerge(access({ permission: "organisation:own" })),
   )
   .add(
-    HttpApiEndpoint.post("leave_team_plan", "/billing/leave_team_plan", {
+    HttpApiEndpoint.post("leave_team_plan", "/billing/cancel", {
       success: Organisation,
       error: [
         PermissionDenied,
@@ -55,7 +55,7 @@ export const BillingGroup = HttpApiGroup.make("billing")
     }).annotateMerge(billing),
   )
   .add(
-    HttpApiEndpoint.get("list_seats", "/seats", {
+    HttpApiEndpoint.get("list_seats", "/billing/seats", {
       success: Schema.Array(Seat),
       error: [PermissionDenied, TeamPlanRequired],
     }).annotateMerge(access({ permission: "usage:read" })),

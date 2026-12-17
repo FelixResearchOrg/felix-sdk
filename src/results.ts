@@ -14,12 +14,13 @@ export type State = Pick<
 type Link = Pick<JobDownload, "file" | "url" | "run">;
 export type JobResult<J extends State = Job> = { job: J } & (
   | { outcome: "unsuccessful"; kind: J["kind"] }
-  | {
+  | ({
       outcome: "complete" | "partial";
       kind: "ocr";
-      document: Document;
-      markdown: string;
-    }
+    } & (
+      | { output: "json"; document: Document }
+      | { output: "markdown"; markdown: string }
+    ))
   | {
       outcome: "complete" | "partial";
       kind: "embedding";
@@ -29,6 +30,7 @@ export type JobResult<J extends State = Job> = { job: J } & (
   | { outcome: "complete" | "partial"; kind: "indexing" }
 );
 export interface ResultOptions<J extends State = Job> {
+  output?: "json" | "markdown";
   timeoutMs?: number;
   signal?: AbortSignal;
   onProgress?: (job: J) => void;
@@ -105,18 +107,23 @@ function matrix(bytes: ArrayBuffer, summary: EmbeddingDocument) {
   );
 }
 
-/** Match both files to the observed run before sending anything to signed storage. */
+/** Match the requested files to the observed run before sending anything to signed storage. */
 async function readFiles<J extends State>(
   job: J,
   links: readonly Link[],
   signal: AbortSignal,
+  output: "json" | "markdown",
 ): Promise<JobResult<J>> {
   const outcome = job.status === "completed" ? "complete" : "partial";
   if (job.kind === "indexing") return { job, kind: job.kind, outcome };
   const kind = job.kind;
-  const files = (
-    ["document_json", kind === "ocr" ? "document_md" : "vectors"] as const
-  ).map((name) => {
+  if (kind !== "ocr" && output === "markdown")
+    throw new ResultError(job.id, "Markdown requires an OCR job", job.run);
+  const names =
+    kind === "ocr"
+      ? [output === "json" ? "document_json" : "document_md"]
+      : ["document_json", "vectors"];
+  const files = names.map((name) => {
     const link = links.find((x) => x.file === name);
     if (!link || link.run !== job.run)
       throw new ResultError(
@@ -143,6 +150,8 @@ async function readFiles<J extends State>(
       }),
     );
     const decode = new TextDecoder("utf-8", { fatal: true });
+    if (kind === "ocr" && output === "markdown")
+      return { job, kind, outcome, output, markdown: decode.decode(json) };
     const doc = JSON.parse(decode.decode(json));
     if (kind === "ocr" && Array.isArray(doc.pages) && Array.isArray(doc.failed))
       return {
@@ -150,7 +159,7 @@ async function readFiles<J extends State>(
         kind,
         outcome,
         document: doc,
-        markdown: decode.decode(other),
+        output: "json",
       };
     if (kind === "embedding" && Array.isArray(doc.missing) && other)
       return { job, kind, outcome, summary: doc, vectors: matrix(other, doc) };
@@ -165,8 +174,15 @@ export async function waitForResult<J extends State>(
   id: string,
   get: (signal: AbortSignal) => Promise<J>,
   links: (signal: AbortSignal) => Promise<readonly Link[]>,
-  { signal: caller, timeoutMs = 300000, onProgress }: ResultOptions<J> = {},
+  {
+    signal: caller,
+    timeoutMs = 300000,
+    onProgress,
+    output = "json",
+  }: ResultOptions<J> = {},
 ): Promise<JobResult<J>> {
+  if (output !== "json" && output !== "markdown")
+    throw new TypeError("Expected json or markdown");
   if (
     !Number.isSafeInteger(timeoutMs) ||
     timeoutMs <= 0 ||
@@ -228,7 +244,7 @@ export async function waitForResult<J extends State>(
     for (let n = 0; ; n++) {
       const files = job.kind === "indexing" ? [] : await read(links);
       try {
-        return await readFiles(job, files, signal);
+        return await readFiles(job, files, signal, output);
       } catch (error) {
         if (
           !n &&
@@ -250,4 +266,40 @@ export async function waitForResult<J extends State>(
       throw new ResultError(id, "Timed out waiting for the job");
     throw error;
   }
+}
+
+/** Summarise an observed job without polling or guessing unknown totals. */
+export function progress(job: State) {
+  return {
+    done: !active(job),
+    successful: job.status === "completed",
+    partial: job.status === "completed_with_errors",
+    percent: job.part_count
+      ? Math.floor((100 * job.parts_done) / job.part_count)
+      : null,
+  };
+}
+
+/** Stream a single signed file without buffering it or forwarding client credentials. */
+export async function download(
+  link: Link,
+  run: number | null,
+  signal?: AbortSignal,
+) {
+  const url = new URL(link.url);
+  if (
+    link.run !== run ||
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password
+  )
+    throw new TypeError("Invalid download or run");
+  const response = await fetch(url, {
+    credentials: "omit",
+    redirect: "error",
+    signal,
+  });
+  if (response.status !== 200 || !response.body)
+    throw new FelixError(response.status);
+  return response.body;
 }

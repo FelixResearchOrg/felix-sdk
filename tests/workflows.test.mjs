@@ -34,7 +34,7 @@ const job = {
   pages: null,
   part_count: 3,
   parts_done: 3,
-  index_when_done: false,
+  run_started_at: null,
   searchable_run: null,
   source_job_id: null,
   created_by: id,

@@ -9,7 +9,7 @@
     "type": "git",
     "url": "git+https://github.com/FelixResearchOrg/felix-sdk.git"
   },
-  "homepage": "https://felixresearchorg.github.io/felix-sdk/",
+  "homepage": "https://docs.felixresearch.com/api/",
   "engines": {
     "node": ">=22"
   },
@@ -44,7 +44,7 @@
     "typescript": "6.0.3"
   },
   "scripts": {
-    "generate": "npm run build && node scripts/generate.mjs",
+    "generate": "tsc -p tsconfig.schemas.json && node scripts/generate.mjs",
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test tests/*.test.mjs",
     "prepack": "npm run build"

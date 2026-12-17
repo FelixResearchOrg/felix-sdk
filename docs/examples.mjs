@@ -1,5 +1,10 @@
 /** Public example fixtures. Replace the sample identifiers with your own. */
 export const id = "019afc3e-8c4b-7d2a-9f3e-2b6c1d0e4f5b";
+export const subscription = JSON.stringify(
+  { channel: "jobs", action: "subscribe", job_id: id },
+  null,
+  2,
+);
 const project_id = id,
   job_id = id;
 export const inputs = {
@@ -22,6 +27,7 @@ export const inputs = {
     progress_events: true,
   },
   "webhooks.update": { enabled: true },
+  "jobs.index": { idempotency_key: "index-notes-1" },
   "jobs.hint": { project_id, kind: "ocr" },
   "jobs.create": {
     kind: "ocr",
@@ -65,6 +71,10 @@ export const descriptions = {
     "Set one member’s project role to view, contribute or manage.",
   "projects.remove_member":
     "Remove a direct grant. Access through the shared project role can remain.",
+  "api_keys.access":
+    "Inspect the effective scopes and project grants of the calling key, including project names. The plan, credit balance and job state can still restrict a request.",
+  "jobs.index":
+    "Create a separately billed search index for a completed OCR job. Requires Team, permission to run jobs and at least contribution access to the project. Available when indexing is enabled. After retrying OCR, delete the existing index before requesting a new one.",
   "api_keys.list": "List key metadata. Secret values appear only at creation.",
   "api_keys.create":
     "Issue a scoped key. Save the secret immediately in a secret manager.",
@@ -81,7 +91,7 @@ export const descriptions = {
   "jobs.hint":
     "Send a hint as soon as a valid file is selected. Start the upload independently.",
   "jobs.create":
-    "The SDK accepts file or texts directly. With the HTTP body below, post the returned fields and then the file to the signed URL. Direct indexing is currently unavailable. Reuse the same idempotency key and identical input after an uncertain response.",
+    "Use client.ocr for a document or client.embed for text. Each uploads its input and returns the job ID. With HTTP, post the returned fields and then the file to the signed URL. Reuse the same idempotency key and identical input after an uncertain response.",
   "jobs.list":
     "List the jobs this caller can see. Filter by project to narrow the results.",
   "jobs.get":
@@ -135,7 +145,7 @@ export function example(op, lang) {
       path.replace(/\{\w+\}/g, id) + (options.query ? "?limit=20" : "");
     return [
       "curl -X " + verb + ' "$FELIX_BASE_URL' + dest + '"',
-      '-H "Authorization: Bearer $FELIX_TOKEN"',
+      '-H "Authorization: Bearer $FELIX_API_KEY"',
       ...(inputs[key]
         ? [
             "-H 'Content-Type: application/json'",
@@ -144,24 +154,85 @@ export function example(op, lang) {
         : []),
     ].join(" \\\n  ");
   }
-  if (lang === "python") {
-    const args = Object.entries(options)
-      .map(([k, v]) => k + "=" + show(v).replaceAll(": true", ": True"))
-      .join(",\n");
-    return (
-      "client." +
-      key +
-      "(" +
-      (args ? "\n    " + args.replaceAll("\n", "\n    ") + "\n" : "") +
-      ")"
-    );
+  const python = lang === "python";
+  const prefix = python
+    ? "client."
+    : lang === "effect"
+      ? "yield* client."
+      : "await client.";
+  const camel = (name) => name.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
+  const args = Object.values(params).map(show);
+  const body = { ...inputs[key] };
+  let method = python ? key : camel(key);
+  if (key === "api_keys.access") method = "access";
+  if (key === "jobs.index") method = "index";
+  if (key === "jobs.create") {
+    method = "ocr";
+    args.push(show(body.file_name));
+    for (const k of ["kind", "model", "file_name"]) delete body[k];
   }
-  if (lang === "effect" && options.query) options.query.limit = 20;
-  const call =
-    "client." +
-    key +
-    "(" +
-    (Object.keys(options).length ? show(options) : "") +
-    ")";
-  return (lang === "effect" ? "yield* " : "await ") + call;
+  if (key === "jobs.hint") {
+    method = "raw.jobs.hint";
+    args.push(python ? "payload=" + show(body) : show({ payload: body }));
+  } else {
+    if (key === "search.search") {
+      method = "search";
+      args.push(show(body.query));
+      delete body.query;
+    }
+    if (options.query) body.limit = 20;
+    if (python) {
+      for (const [k, v] of Object.entries(body))
+        args.push(k + "=" + (v === true ? "True" : show(v)));
+    } else if (Object.keys(body).length) {
+      args.push(
+        show(
+          Object.fromEntries(
+            Object.entries(body).map(([k, v]) => [camel(k), v]),
+          ),
+        ).replace(/^([ ]*)"([a-zA-Z]+)":/gm, "$1$2:"),
+      );
+    }
+  }
+  const call = prefix + method + "(";
+  const joined = args.join(", ");
+  return (
+    call +
+    (call.length + joined.length > 60 || joined.includes("\n")
+      ? "\n  " + args.join(",\n").replaceAll("\n", "\n  ") + "\n"
+      : joined) +
+    ")"
+  );
+}
+
+/** Pair the client setup examples with the contract’s current HTTP request. */
+export function quickstart(ops) {
+  return {
+    typescript: `import { Felix } from 'felix-sdk'
+
+const client = new Felix()
+const jobId = await client.ocr('notes.pdf')
+const result = await client.jobs.result(jobId)
+console.log(result.outcome)`,
+    python: `from felix_sdk import Felix
+
+client = Felix()
+job_id = client.ocr("notes.pdf")
+result = client.jobs.result(job_id)
+print(result.outcome)`,
+    effect: `import { Effect } from 'effect'
+import { createFelix } from 'felix-sdk/effect'
+
+const submit = Effect.gen(function* () {
+  const client = yield* createFelix()
+  const jobId = yield* client.ocr('notes.pdf')
+  return yield* client.jobs.result(jobId)
+})
+const result = await Effect.runPromise(submit)
+console.log(result.outcome)`,
+    curl: example(
+      ops.find((op) => op.operationId === "jobs.create"),
+      "curl",
+    ),
+  };
 }

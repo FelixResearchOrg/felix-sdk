@@ -256,12 +256,12 @@ class Job(TypedDict):
     pages: str | None
     part_count: int | None
     parts_done: int
-    index_when_done: bool
     searchable_run: int | None
     source_job_id: str | None
     created_by: str
     api_key_id: str | None
     created_at: str
+    run_started_at: str | None
     ended_at: str | None
     delete_after: str | None
 
@@ -270,15 +270,6 @@ class JobDownload(TypedDict):
     file: Literal["source", "document_json", "document_md", "vectors"]
     url: str
     expires_at: str
-
-class AlreadyIndexedEncoded(TypedDict):
-    detail: str
-    instance: NotRequired[str]
-    code: Literal["already_indexed"]
-    request_id: str
-    type: Literal["https://api.felixresearch.com/problems/already_indexed"]
-    status: NotRequired[Literal[409]]
-    title: NotRequired[Literal["The document is already indexed"]]
 
 class IdempotencyKeyReusedEncoded(TypedDict):
     detail: str
@@ -306,7 +297,6 @@ class JobInputVariant1(TypedDict):
     model: Literal["felix-ocr-1"]
     file_name: str
     pages: NotRequired[str]
-    index_when_done: NotRequired[bool]
 
 class JobInputVariant2(TypedDict):
     kind: Literal["embedding"]
@@ -315,17 +305,20 @@ class JobInputVariant2(TypedDict):
     model: Literal["felix-embed-1"]
     file_name: str
 
-class JobInputVariant3(TypedDict):
-    kind: Literal["indexing"]
-    idempotency_key: str
-    model: Literal["felix-embed-1"]
-    source_job_id: str
-
-JobInput: TypeAlias = JobInputVariant1 | JobInputVariant2 | JobInputVariant3
+JobInput: TypeAlias = JobInputVariant1 | JobInputVariant2
 
 class JobHint(TypedDict):
     project_id: str
     kind: Literal["ocr", "embedding"]
+
+class AlreadyIndexedEncoded(TypedDict):
+    detail: str
+    instance: NotRequired[str]
+    code: Literal["already_indexed"]
+    request_id: str
+    type: Literal["https://api.felixresearch.com/problems/already_indexed"]
+    status: NotRequired[Literal[409]]
+    title: NotRequired[Literal["The document is already indexed"]]
 
 class AuditEntry(TypedDict):
     id: str
@@ -406,7 +399,7 @@ class ApiKey(TypedDict):
     id: str
     name: str
     prefix: str
-    scopes: list[Literal["ocr", "embed", "search", "members:write", "webhooks:write"]]
+    scopes: list[Literal["ocr", "embed", "index", "search", "members:write", "webhooks:write"]]
     projects: list[ApiKeyProject]
     created_by: str
     expires_at: str | None
@@ -422,7 +415,7 @@ class NewApiKey(TypedDict):
     id: str
     name: str
     prefix: str
-    scopes: list[Literal["ocr", "embed", "search", "members:write", "webhooks:write"]]
+    scopes: list[Literal["ocr", "embed", "index", "search", "members:write", "webhooks:write"]]
     projects: list[ApiKeyProject]
     created_by: str
     expires_at: str | None
@@ -433,7 +426,7 @@ class NewApiKey(TypedDict):
 
 class ApiKeyInput(TypedDict):
     name: str
-    scopes: list[Literal["ocr", "embed", "search", "members:write", "webhooks:write"]]
+    scopes: list[Literal["ocr", "embed", "index", "search", "members:write", "webhooks:write"]]
     projects: list[ApiKeyProject]
     expires_at: NotRequired[str]
 
@@ -684,7 +677,7 @@ class WebhookEventVariant2(TypedDict):
 
 WebhookEvent: TypeAlias = WebhookEventVariant1 | WebhookEventVariant2
 
-Problem: TypeAlias = UnavailableEncoded | InternalErrorEncoded | RateLimitedEncoded | OrganisationBeingDeletedEncoded | PermissionDeniedEncoded | UnauthenticatedEncoded | InvalidRequestEncoded | TeamPlanRequiredEncoded | NoBillingAccountEncoded | FreshSignInRequiredEncoded | AlreadyOnTeamPlanEncoded | NotFoundEncoded | ContentDeletedEncoded | WrongJobStatusEncoded | GrantLengthNotAllowedEncoded | InsufficientCreditsEncoded | OrganisationSuspendedEncoded | AlreadyIndexedEncoded | IdempotencyKeyReusedEncoded | WebhookUrlRefusedEncoded | WebhookLimitReachedEncoded | RoleInUseEncoded | BuiltInRoleUnchangeableEncoded | LastOwnerEncoded | RoleNameTakenEncoded | DirectoryManagedEncoded | AlreadyMemberEncoded | JobsWouldBeDeletedEncoded
+Problem: TypeAlias = UnavailableEncoded | InternalErrorEncoded | RateLimitedEncoded | OrganisationBeingDeletedEncoded | PermissionDeniedEncoded | UnauthenticatedEncoded | InvalidRequestEncoded | TeamPlanRequiredEncoded | NoBillingAccountEncoded | FreshSignInRequiredEncoded | AlreadyOnTeamPlanEncoded | NotFoundEncoded | ContentDeletedEncoded | WrongJobStatusEncoded | GrantLengthNotAllowedEncoded | InsufficientCreditsEncoded | OrganisationSuspendedEncoded | IdempotencyKeyReusedEncoded | AlreadyIndexedEncoded | WebhookUrlRefusedEncoded | WebhookLimitReachedEncoded | RoleInUseEncoded | BuiltInRoleUnchangeableEncoded | LastOwnerEncoded | RoleNameTakenEncoded | DirectoryManagedEncoded | AlreadyMemberEncoded | JobsWouldBeDeletedEncoded
 
 ACTIVE_STATUSES = ("awaiting_upload", "checking", "queued", "running")
 
@@ -744,6 +737,15 @@ class ProjectsRemoveMemberParams(TypedDict):
     project_id: str
     user_id: str
 
+class ApiKeysAccessResponseProjectsItem(TypedDict):
+    project_id: str
+    role: Literal["view", "contribute", "manage"]
+    name: str
+
+class ApiKeysAccessResponse(TypedDict):
+    scopes: list[Literal["ocr", "embed", "index", "search", "members:write", "webhooks:write"]]
+    projects: list[ApiKeysAccessResponseProjectsItem]
+
 class ApiKeysListQuery(TypedDict):
     cursor: NotRequired[str]
     limit: NotRequired[str]
@@ -773,6 +775,15 @@ class AuditListQuery(TypedDict):
 class AuditListResponse(TypedDict):
     items: list[AuditEntry]
     next_cursor: str | None
+
+class JobsIndexParams(TypedDict):
+    job_id: str
+
+class JobsIndexPayload(TypedDict):
+    idempotency_key: str
+
+class JobsIndexResponse(TypedDict):
+    id: str
 
 class JobsListQuery(TypedDict):
     cursor: NotRequired[str]

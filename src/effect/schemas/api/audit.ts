@@ -22,7 +22,7 @@ export const AuditEntry = Schema.Struct({
   detail: Schema.NullOr(Schema.Json),
 }).annotate({ identifier: "AuditEntry" });
 export const AuditGroup = HttpApiGroup.make("audit").add(
-  HttpApiEndpoint.get("list", "/audit_entries", {
+  HttpApiEndpoint.get("list", "/audit", {
     query: ListQuery,
     success: ListPage(AuditEntry),
     error: [InvalidRequest, PermissionDenied],

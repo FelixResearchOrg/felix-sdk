@@ -2,16 +2,17 @@
 import { writeFileSync } from "node:fs";
 import { format } from "prettier";
 import { Schema } from "effect";
+import { Api } from "../dist/effect/schemas/api/index.js";
+import { ActiveJobStatus } from "../dist/effect/schemas/jobs.js";
+import { JobEndedOutcome } from "../dist/effect/schemas/events.js";
 import {
-  Api,
-  ActiveJobStatus,
-  JobEndedOutcome,
   webhookProgressPercents,
-  Document,
-  EmbeddingDocument,
   WebhookEvent,
-} from "../dist/effect/index.js";
+} from "../dist/effect/schemas/webhooks.js";
+import { Document, EmbeddingDocument } from "../dist/effect/schemas/results.js";
 import { OpenApi } from "effect/http-api";
+import { operations } from "./operations.mjs";
+const metadata = [];
 const spec = OpenApi.fromApi(Api);
 writeFileSync("docs/openapi.json", JSON.stringify(spec, null, 2) + "\n");
 // Downloads and webhook bodies travel outside the HTTP API responses.
@@ -71,6 +72,7 @@ function describe(s, name) {
     }
     if (names.has(name)) throw Error("Duplicate type " + name);
     names.add(name);
+    let bodyType;
     const fields = [],
       lines = ["class " + name + "(TypedDict):"];
     for (const [k, v] of Object.entries(s.properties ?? {})) {
@@ -132,6 +134,7 @@ for (const [path, verbs] of Object.entries(spec.paths))
   for (const [verb, op] of Object.entries(verbs)) {
     const [group, method] = op.operationId.split("."),
       name = pascal(op.operationId);
+    let bodyType;
     const fields = [],
       args = [],
       pyArgs = [],
@@ -144,6 +147,7 @@ for (const [path, verbs] of Object.entries(spec.paths))
       if (!s) continue;
       const [a, b] = describe(s, name + pascal(key)),
         optional = key === "query" && !s.required.length;
+      if (key === "payload") bodyType = b;
       fields.push(key + (optional ? "?" : "") + ":" + a);
       args.push(key + ": t." + b + (optional ? " | None = None" : ""));
       pyArgs.push(key + "=" + key);
@@ -208,16 +212,18 @@ for (const [path, verbs] of Object.entries(spec.paths))
         ':\n        """' +
         line +
         '"""\n        ' +
-        (b === "None" ? "" : "return ") +
-        pyCall +
+        (b === "None"
+          ? pyCall
+          : "return cast(" + returnType + ", " + pyCall + ")") +
         iterator,
     });
+    metadata.push({ group, method, op, line, returnType, bodyType });
     routes.push([group, method, verb.toUpperCase(), path]);
   }
 const classes = [
   '"""Generated public operations. Transport lives in _http.py."""',
   "from __future__ import annotations",
-  "import builtins\nfrom collections.abc import Iterator\nfrom typing import Literal",
+  "import builtins\nfrom collections.abc import Iterator\nfrom typing import Literal, Unpack, cast",
   "from . import types as t\nfrom ._http import Transport\nfrom ._results import JobReads\nfrom ._submission import JobSubmission\n",
   'class _Group:\n    """Operations sharing the client transport."""\n    def __init__(self, transport: Transport) -> None:\n        self._transport = transport',
 ];
@@ -240,6 +246,7 @@ classes.push(
       .join("\n") +
     "\n        self.jobs._ticket = self.realtime.create_ticket\n        self.jobs._realtime_url = realtime_url",
 );
+classes.push(...(await operations(spec, metadata)));
 ts.push(
   "}",
   "export const routes=" + json(routes) + " as const",

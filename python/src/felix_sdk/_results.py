@@ -71,7 +71,21 @@ def _matrix(data: bytes, summary: t.EmbeddingDocument) -> list[memoryview[Any]]:
     return [values[i * width : (i + 1) * width] for i in range(rows)]
 
 
+def download(
+    link: t.JobDownload, run: int | None, *, timeout: float = 120
+) -> Generator[bytes, None, None]:
+    """Stream a requested file only if its run matches the observed job."""
+    if link["run"] != run:
+        raise ValueError("Download from a different run")
+    yield from _chunks(link["url"], timeout)
+
+
 def _download(url: str, remaining: float) -> bytes:
+    """Collect a selected output for decoding."""
+    return b"".join(_chunks(url, remaining))
+
+
+def _chunks(url: str, remaining: float) -> Generator[bytes, None, None]:
     """Use a separate credential-free HTTPS connection, without redirects."""
     dest = urlsplit(url)
     if dest.scheme != "https" or not dest.hostname or dest.username is not None:
@@ -84,7 +98,8 @@ def _download(url: str, remaining: float) -> bytes:
         response = conn.getresponse()
         if response.status != 200:
             raise FelixError(response.status)
-        return response.read()
+        while chunk := response.read(65536):
+            yield chunk
     finally:
         conn.close()
 
@@ -126,11 +141,14 @@ class JobReads:
         self,
         job_id: str,
         *,
+        output: Literal["json", "markdown"] = "json",
         timeout: float = 300,
         cancel: Event | None = None,
         on_progress: Callable[[t.Job], None] | None = None,
     ) -> JobResult:
         """Wait for a job and read its output. Never retries processing or cancels a job."""
+        if output not in ("json", "markdown"):
+            raise ValueError("Expected json or markdown")
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Expected a positive timeout")
         deadline = monotonic() + timeout
@@ -189,7 +207,13 @@ class JobReads:
         )
         if job["kind"] == "indexing":
             return JobResult(job, outcome)
-        other = "document_md" if job["kind"] == "ocr" else "vectors"
+        if job["kind"] != "ocr" and output == "markdown":
+            raise ResultError(job_id, "Markdown requires an OCR job", job["run"])
+        needed = (
+            ({"document_md"} if output == "markdown" else {"document_json"})
+            if job["kind"] == "ocr"
+            else {"document_json", "vectors"}
+        )
         for attempt in range(2):
             links = read(lambda: self.list_downloads(params={"job_id": job_id}))
             files = {
@@ -197,22 +221,29 @@ class JobReads:
                 for link in links
                 if link.get("run") == job["run"]
             }
-            if "document_json" not in files or other not in files:
+            if not needed.issubset(files):
                 raise ResultError(
                     job_id, "Result missing or from a different run", job["run"]
                 )
             try:
+                if output == "markdown":
+                    return JobResult(
+                        job,
+                        outcome,
+                        markdown=_download(files["document_md"], remaining()).decode(),
+                    )
                 doc = json.loads(_download(files["document_json"], remaining()))
-                data = _download(files[other], remaining())
                 remaining()
                 if job["kind"] == "ocr":
                     if not isinstance(doc["pages"], list) or not isinstance(
                         doc["failed"], list
                     ):
                         raise TypeError
-                    return JobResult(job, outcome, document=doc, markdown=data.decode())
+                    return JobResult(job, outcome, document=doc)
                 if not isinstance(doc["missing"], list):
                     raise TypeError
+                data = _download(files["vectors"], remaining())
+                remaining()
                 return JobResult(job, outcome, summary=doc, vectors=_matrix(data, doc))
             except (
                 FelixError,
@@ -233,3 +264,14 @@ class JobReads:
                     job_id, "Could not download or decode the result", job["run"]
                 ) from None
         raise AssertionError("unreachable")
+
+
+def progress(job: t.Job) -> dict[str, bool | int | None]:
+    """Report completion separately from the fraction of parts processed."""
+    count = job["part_count"]
+    return {
+        "done": job["status"] not in t.ACTIVE_STATUSES,
+        "successful": job["status"] == "completed",
+        "partial": job["status"] == "completed_with_errors",
+        "percent": 100 * job["parts_done"] // count if count else None,
+    }
