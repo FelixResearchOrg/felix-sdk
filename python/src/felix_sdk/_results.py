@@ -113,9 +113,12 @@ class JobReads:
     @abstractmethod
     def _get(self, *, params: t.JobsGetParams) -> t.Job: ...
     @abstractmethod
-    def list_downloads(
-        self, *, params: t.JobsListDownloadsParams
-    ) -> list[t.JobDownload]: ...
+    def get_result(
+        self,
+        *,
+        params: t.JobsGetResultParams,
+        query: t.JobsGetResultQuery | None = None,
+    ) -> t.JobsGetResultResponse: ...
 
     @overload
     def get(self, job_id: str) -> t.Job: ...
@@ -209,32 +212,36 @@ class JobReads:
             return JobResult(job, outcome)
         if job["kind"] != "ocr" and output == "markdown":
             raise ResultError(job_id, "Markdown requires an OCR job", job["run"])
-        needed = (
-            ({"document_md"} if output == "markdown" else {"document_json"})
-            if job["kind"] == "ocr"
-            else {"document_json", "vectors"}
-        )
-        for attempt in range(2):
-            links = read(lambda: self.list_downloads(params={"job_id": job_id}))
-            files = {
-                link["file"]: link["url"]
-                for link in links
-                if link.get("run") == job["run"]
-            }
-            if not needed.issubset(files):
+
+        def resolve(name: Literal["json", "markdown", "vectors"]) -> str:
+            """Accept only the signed location for the job snapshot just observed."""
+            reply = read(
+                lambda: self.get_result(
+                    params={"job_id": job_id}, query={"output": name}
+                )
+            )
+            headers = reply["headers"]
+            if not headers.get("location") or headers.get("x-felix-run") != str(
+                job["run"]
+            ):
                 raise ResultError(
                     job_id, "Result missing or from a different run", job["run"]
                 )
+            return headers["location"]
+
+        for attempt in range(2):
+            location = resolve(output)
+            vectors_url = resolve("vectors") if job["kind"] == "embedding" else None
             try:
                 if output == "markdown":
                     return JobResult(
                         job,
                         outcome,
-                        markdown=_download(files["document_md"], remaining()).decode(),
+                        markdown=_download(location, remaining()).decode(),
                     )
-                doc = json.loads(_download(files["document_json"], remaining()))
+                doc = json.loads(_download(location, remaining()))
                 remaining()
-                if job["kind"] == "ocr":
+                if vectors_url is None:
                     if not isinstance(doc["pages"], list) or not isinstance(
                         doc["failed"], list
                     ):
@@ -242,7 +249,7 @@ class JobReads:
                     return JobResult(job, outcome, document=doc)
                 if not isinstance(doc["missing"], list):
                     raise TypeError
-                data = _download(files["vectors"], remaining())
+                data = _download(vectors_url, remaining())
                 remaining()
                 return JobResult(job, outcome, summary=doc, vectors=_matrix(data, doc))
             except (

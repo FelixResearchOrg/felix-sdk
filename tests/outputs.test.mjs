@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { Api, RealtimeMessage } from "felix-sdk/effect";
+import { HttpApiSchema } from "effect/http-api";
+import { Api, RealtimeMessage, ReadyResult } from "felix-sdk/effect";
 import { outputs, subscribed } from "../docs/outputs.mjs";
 
 test("reference outputs decode with each endpoint's public success schema", () => {
@@ -11,6 +12,17 @@ test("reference outputs decode with each endpoint's public success schema", () =
       const key = group + "." + name;
       if (!endpoint.success.size) continue;
       expected.add(key);
+      if (key === "jobs.get_result") {
+        assert.deepEqual(
+          [...endpoint.success].map((s) =>
+            HttpApiSchema.getStatusSuccessSchema(s),
+          ),
+          [202, 303],
+        );
+        Schema.decodeUnknownSync(ReadyResult.headers)(outputs[key].headers);
+        Schema.decodeUnknownSync(ReadyResult.schema)(outputs[key].body);
+        continue;
+      }
       const [success] = endpoint.success;
       assert.doesNotThrow(
         () =>

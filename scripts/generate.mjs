@@ -156,9 +156,42 @@ for (const [path, verbs] of Object.entries(spec.paths))
     const ok = Object.entries(op.responses).find(([status]) =>
       status.startsWith("2"),
     )[1];
-    const [a, b] = ok.content
+    let [a, b] = ok.content
       ? describe(ok.content["application/json"].schema, name + "Response")
       : ["void", "None"];
+    // Typed response headers distinguish pending jobs from file redirects.
+    if (op.responses[303]) {
+      const fields = Object.fromEntries(
+        [202, 303].map((status) => [
+          status,
+          Object.keys(op.responses[status].headers),
+        ]),
+      );
+      /** Render required response header names exactly as declared in the contract. */
+      const headers = (status) =>
+        fields[status].map((field) => json(field) + ":string").join(";");
+      ts.push(
+        "export type " +
+          name +
+          "Response = {body:" +
+          a +
+          ";headers:{" +
+          headers(202) +
+          "}} | {body:undefined;headers:{" +
+          headers(303) +
+          "}}",
+      );
+      types.push(
+        "class " +
+          name +
+          "Response(TypedDict):\n    body: " +
+          b +
+          " | None\n    headers: dict[str, str]",
+      );
+      a = b = name + "Response";
+      pyArgs.push("response_headers=" + json(fields));
+      ts.push("export const resultHeaders = " + json(fields) + " as const");
+    }
     const arg =
       "options" +
       (required.length ? "" : "?") +

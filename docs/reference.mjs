@@ -132,7 +132,7 @@ const start = `<div class="eyebrow">Developer guide / 01</div><h1>From a file to
 <h2>Process a document</h2><ol>
 <li>Choose a project where your key can contribute and replace the example project ID with its <code>project_id</code>. Pass the ID on every OCR and embedding submission, even on a project-scoped client. Use the <code>ocr</code> scope for documents or <code>embed</code> for embeddings.</li>
 <li>Pass <code>projectId</code> in TypeScript or Effect and <code>project_id</code> in Python or the HTTP body. The SDK handles the signed upload and returns a job ID.</li>
-<li>Save the job ID. Upload has finished but the creation snapshot may still say <code>awaiting_upload</code>. Check <a href="#jobs.get">jobs.get</a> or listen for <a href="#events">events</a>. Check for partial failures and use <a href="#jobs.list_downloads">jobs.listDownloads</a> for fresh links.</li></ol>
+<li>Save the job ID. Upload has finished but the creation snapshot may still say <code>awaiting_upload</code>. Check <a href="#jobs.get">jobs.get</a> or listen for <a href="#events">events</a>. Use <a href="#jobs.get_result">GET /v1/jobs/{job_id}/result</a> for a file. Check for partial failures and use <a href="#jobs.list_downloads">jobs.listDownloads</a> for fresh links.</li></ol>
 <h2>Get the finished result</h2><p>Use <code>jobs.get(id)</code> for one status check. <code>jobs.result(id)</code> waits up to five minutes by default and returns job details with the downloaded files. Check the outcome for partial or unsuccessful work. For successful or partial OCR, read the JSON from <code>result.document</code>. Request Markdown separately with the <code>output</code> option. Use <a href="#jobs.index">client.index(id)</a> on Team to start a separate billable indexing job where enabled. Embeddings return a summary and decoded vectors. Rows in <code>summary.missing</code> retain their positions as NaNs.</p>
 <p>Result links identify their producing run. While a retry is processing, the previous results can still be available. The SDK refuses a result that lacks the expected run number. Find <a href="https://github.com/FelixResearchOrg/felix-sdk#pages-recovery-and-access">examples for recovery and administration</a> in the SDK guide.</p>
 <p>Each new file call generates a key. For safe retries supply your own saved <code>idempotency_key</code> from the first call and reuse it only with identical options and bytes. On upload failure check the existing job via <code>UploadError.job_id</code>.</p>
@@ -182,12 +182,17 @@ function render() {
      const result = Object.values(r.content ?? {})[0]?.schema;
      return (
        "<details " +
-       (status.startsWith("2") ? "open" : "") +
+       (status.startsWith("2") || status === "303" ? "open" : "") +
        "><summary>" +
        status +
        " <span>" +
        esc(r.description) +
        "</span></summary>" +
+       (r.headers
+         ? "<p>Headers include " +
+           esc(Object.keys(r.headers).join(", ")) +
+           "</p>"
+         : "") +
        (result ? fields(result) : "<p>No response body.</p>") +
        "</details>"
      );

@@ -172,7 +172,14 @@ function helpers(api: ApiClient, realtimeUrl?: string) {
         waitForResult(
           id,
           (s) => run(api.jobs.get({ params: { job_id: id } }), s),
-          (s) => run(api.jobs.list_downloads({ params: { job_id: id } }), s),
+          (output, s) =>
+            run(
+              api.jobs.get_result({
+                params: { job_id: id },
+                query: { output },
+              }),
+              s,
+            ).then((response) => response.headers),
           { ...options, signal },
         ),
       catch: (e) =>
@@ -220,9 +227,27 @@ export const makeClient = (
     realtimeUrl?: string;
   } = {},
 ) =>
-  HttpApiClient.make(Api, options).pipe(
-    Effect.map((api) => withSubmission(api, options.realtimeUrl)),
-  );
+  HttpApiClient.make(Api, {
+    ...options,
+    transformClient: (client) => {
+      // Read the signed location and producing run before any request to storage.
+      const transport = client.pipe(
+        HttpClient.transform((response, request) =>
+          request.url.endsWith("/result")
+            ? Effect.flatMap(
+                Effect.serviceOption(FetchHttpClient.RequestInit),
+                (init) =>
+                  Effect.provideService(response, FetchHttpClient.RequestInit, {
+                    ...Option.getOrUndefined(init),
+                    redirect: "manual",
+                  }),
+              )
+            : response,
+        ),
+      );
+      return options?.transformClient?.(transport) ?? transport;
+    },
+  }).pipe(Effect.map((api) => withSubmission(api, options.realtimeUrl)));
 
 /** Short server-side setup with the platform fetch layer. */
 export function createClient({

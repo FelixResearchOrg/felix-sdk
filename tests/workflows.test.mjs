@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { Effect, Stream } from "effect";
+import { FetchHttpClient } from "effect/http";
 import {
   createClient,
   verifyWebhook,
@@ -55,9 +56,88 @@ function npy() {
   [1, 2, NaN, NaN, 3, 4].forEach((x, i) => data.writeFloatLE(x, 128 + i * 4));
   return data;
 }
+test("custom Effect clients inspect signed redirects before contacting storage", async (t) => {
+  const send = t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(init.redirect, "manual");
+    return new Response(null, {
+      status: 303,
+      headers: { location: storage + "vectors", "x-felix-run": "2" },
+    });
+  });
+  const client = await Effect.runPromise(
+    native
+      .makeClient({ baseUrl: options.baseUrl })
+      .pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+  const reply = await Effect.runPromise(
+    client.jobs.get_result({
+      params: { job_id: id },
+      query: { output: "vectors" },
+    }),
+  );
+  assert.equal(reply.headers.location, storage + "vectors");
+  assert.equal(send.mock.callCount(), 1);
+});
 for (const effect of [false, true]) {
   const mode = effect ? "Effect" : "Promise";
   const run = (v) => (effect ? Effect.runPromise(v) : v);
+  test(
+    mode +
+      " preserves terminal status and progress without requesting unavailable files",
+    async (t) => {
+      for (const [kind, status, outcome] of [
+        ["indexing", "completed", "complete"],
+        ["ocr", "cancelled", "unsuccessful"],
+      ]) {
+        const current = {
+          ...job,
+          kind,
+          status,
+          model: kind === "ocr" ? "felix-ocr-1" : "felix-embed-1",
+        };
+        const send = t.mock.method(globalThis, "fetch", async (input) => {
+          assert.equal(new URL(input).pathname, "/v1/jobs/" + id);
+          return Response.json(current);
+        });
+        const client = effect
+          ? await run(native.createClient(options))
+          : createClient(options);
+        const updates = [];
+        const result = await run(
+          client.jobs.result(id, {
+            onProgress: (value) => updates.push(value),
+          }),
+        );
+        assert.equal(result.outcome, outcome);
+        assert.equal(result.job.status, status);
+        assert.deepEqual(updates, [result.job]);
+        assert.equal(send.mock.callCount(), 1);
+        send.mock.restore();
+      }
+    },
+  );
+  test(
+    mode +
+      " reads 202 progress and preserves Retry-After without following a redirect",
+    async (t) => {
+      t.mock.method(globalThis, "fetch", async (url, init) => {
+        assert.equal(new URL(url).pathname, "/v1/jobs/" + id + "/result");
+        assert.equal(init.redirect, "manual");
+        return Response.json(
+          { ...job, status: "running", ended_at: null },
+          { status: 202, headers: { "retry-after": "2" } },
+        );
+      });
+      const client = effect
+        ? await run(native.createClient(options))
+        : createClient(options);
+      const response = await run(
+        client.jobs.get_result({ params: { job_id: id }, query: {} }),
+      );
+      assert.equal(response.body.status, "running");
+      assert.equal(response.headers["retry-after"], "2");
+    },
+  );
   test(
     mode +
       " reads partial vectors without shifting rows and refreshes expired links once",
@@ -69,7 +149,7 @@ for (const effect of [false, true]) {
           assert.equal(init.credentials, "omit");
           assert.equal(init.redirect, "error");
           assert.equal(new Headers(init.headers).has("authorization"), false);
-          if (!lists || lists === 1) return new Response(null, { status: 403 });
+          if (lists <= 2) return new Response(null, { status: 403 });
           return path === "/vectors"
             ? new Response(npy())
             : Response.json({
@@ -85,16 +165,15 @@ for (const effect of [false, true]) {
           new Headers(init.headers).get("authorization"),
           "Bearer demo",
         );
-        if (path.endsWith("/downloads")) {
+        if (path.endsWith("/result")) {
+          assert.equal(init.redirect, "manual");
           lists++;
-          return Response.json(
-            ["document_json", "vectors"].map((file) => ({
-              file,
-              run: 2,
-              url: storage + file,
-              expires_at: now,
-            })),
-          );
+          const file = new URL(url).searchParams.get("output");
+          assert.ok(file === "json" || file === "vectors");
+          return new Response(null, {
+            status: 303,
+            headers: { location: storage + file, "x-felix-run": "2" },
+          });
         }
         return Response.json(job);
       });
@@ -103,7 +182,7 @@ for (const effect of [false, true]) {
         : createClient(options);
       assert.equal((await run(client.jobs.get(id))).run, 2);
       const result = await run(client.jobs.result(id));
-      assert.equal(lists, 2);
+      assert.equal(lists, 4);
       assert.equal(result.outcome, "partial");
       assert.equal(result.summary.missing[0].first_line, 2);
       assert.ok(Number.isNaN(result.vectors[1][0]));
@@ -167,8 +246,11 @@ for (const effect of [false, true]) {
 }
 test("a stale run cannot supply files and unsuccessful jobs do not sign anything", async (t) => {
   const fetch = t.mock.fn(async (url) =>
-    String(url).endsWith("/downloads")
-      ? Response.json([{ file: "document_json", run: 1, url: storage }])
+    new URL(url).pathname.endsWith("/result")
+      ? new Response(null, {
+          status: 303,
+          headers: { location: storage, "x-felix-run": "1" },
+        })
       : Response.json(job),
   );
   const client = createClient({ ...options, fetch });
@@ -184,7 +266,7 @@ test("a stale run cannot supply files and unsuccessful jobs do not sign anything
     Response.json({ ...job, status: "refused" }),
   );
   assert.equal((await client.jobs.result(id)).outcome, "unsuccessful");
-  assert.equal(fetch.mock.calls.length, 3);
+  assert.equal(fetch.mock.calls.length, 4);
 });
 test("invalid input never starts a job and ambiguous creates retain the generated key", async (t) => {
   const fetch = t.mock.fn(async () => {

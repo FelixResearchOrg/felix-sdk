@@ -26,7 +26,7 @@ if batch.summary is not None and batch.vectors is not None:
     print(batch.summary["missing"], len(batch.vectors))
 ```
 
-Uploads need contribution access and the `ocr` or `embed` scope. Pass a path, bytes or a seekable binary file to OCR. For embeddings pass one text, a sequence of texts or a `pathlib.Path` for a UTF-8 file. Missing rows keep their positions. OCR downloads only the selected format. Use `download(link, run)` to stream a file in chunks.
+Uploads need contribution access and the `ocr` or `embed` scope. Pass a path, bytes or a seekable binary file to OCR. For embeddings pass one text, a sequence of texts or a `pathlib.Path` for a UTF-8 file. Missing rows keep their positions. OCR downloads only the selected format. The SDK reads status with `jobs.get`, then uses [the HTTP result endpoint](https://docs.felixresearch.com/api/jobs/get_result/) for each file. It checks the run before fetching the signed URL without your API key. Embedding results include both the JSON summary and decoded NumPy vectors. Use `client.jobs.list_downloads(job_id)` for recoverable files after cancellation or failure. Use `download(link, run)` to stream a file in chunks.
 
 On Team where enabled, `client.index(job_id)` explicitly submits a separate billable job for completed OCR. Keys need the `index` scope. Search published passages using `client.search("tide tables", limit=5)` with the read-only `search` scope.
 

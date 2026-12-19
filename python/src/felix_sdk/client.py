@@ -198,6 +198,10 @@ class Jobs(_Group, JobSubmission, JobReads):
         """DELETE /v1/jobs/{job_id}"""
         self._transport.request("DELETE", "/v1/jobs/{job_id}", params=params)
 
+    def get_result(self, *, params: t.JobsGetResultParams, query: t.JobsGetResultQuery | None = None) -> t.JobsGetResultResponse:
+        """GET /v1/jobs/{job_id}/result"""
+        return cast(t.JobsGetResultResponse, self._transport.request("GET", "/v1/jobs/{job_id}/result", params=params, query=query, response_headers={"202":["retry-after"],"303":["location","x-felix-run"]}))
+
     def list_downloads(self, *, params: t.JobsListDownloadsParams) -> builtins.list[t.JobDownload]:
         """GET /v1/jobs/{job_id}/downloads"""
         return cast(builtins.list[t.JobDownload], self._transport.request("GET", "/v1/jobs/{job_id}/downloads", params=params))

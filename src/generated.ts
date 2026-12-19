@@ -750,6 +750,13 @@ export const endedOutcomes = [
   "cancelled",
 ] as const;
 export const progressPercents = [25, 50, 75] as const;
+export type JobsGetResultResponse =
+  | { body: Job; headers: { "retry-after": string } }
+  | { body: undefined; headers: { location: string; "x-felix-run": string } };
+export const resultHeaders = {
+  "202": ["retry-after"],
+  "303": ["location", "x-felix-run"],
+} as const;
 export type Client = {
   me: {
     /** GET /v1/me */
@@ -961,6 +968,12 @@ export type Client = {
       params: { job_id: string };
       signal?: AbortSignal;
     }): Promise<void>;
+    /** GET /v1/jobs/{job_id}/result */
+    get_result(options: {
+      params: { job_id: string };
+      query?: { output?: "json" | "markdown" | "vectors" };
+      signal?: AbortSignal;
+    }): Promise<JobsGetResultResponse>;
     /** GET /v1/jobs/{job_id}/downloads */
     list_downloads(options: {
       params: { job_id: string };
@@ -1105,6 +1118,7 @@ export const routes = [
   ["jobs", "list", "GET", "/v1/jobs"],
   ["jobs", "get", "GET", "/v1/jobs/{job_id}"],
   ["jobs", "delete", "DELETE", "/v1/jobs/{job_id}"],
+  ["jobs", "get_result", "GET", "/v1/jobs/{job_id}/result"],
   ["jobs", "list_downloads", "GET", "/v1/jobs/{job_id}/downloads"],
   ["jobs", "cancel", "POST", "/v1/jobs/{job_id}/cancel"],
   ["jobs", "retry", "POST", "/v1/jobs/{job_id}/retry"],

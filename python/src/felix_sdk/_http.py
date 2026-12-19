@@ -69,6 +69,7 @@ class Transport:
         params: Mapping[str, object] | None = None,
         query: Mapping[str, object] | None = None,
         payload: object = None,
+        response_headers: Mapping[str, list[str]] | None = None,
     ) -> Any:
         """Serialize a single call. Preserve wire credit amounts as decimal strings."""
         for k, v in (params or {}).items():
@@ -101,7 +102,21 @@ class Transport:
             connection.request(method, path, body, headers)
             response = connection.getresponse()
             data = response.read()
-            if not 200 <= response.status < 300:
+            if (
+                response_headers is not None
+                and str(response.status) in response_headers
+            ):
+                result_headers = {}
+                for key in response_headers[str(response.status)]:
+                    value = response.getheader(key)
+                    if not value:
+                        raise ValueError("Missing result header " + key)
+                    result_headers[key] = value
+                return {
+                    "body": json.loads(data) if response.status == 202 else None,
+                    "headers": result_headers,
+                }
+            if response_headers is not None or not 200 <= response.status < 300:
                 try:
                     obj = json.loads(data)
                 except (ValueError, UnicodeError):

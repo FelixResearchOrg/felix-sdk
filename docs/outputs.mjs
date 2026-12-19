@@ -114,6 +114,25 @@ function page(item) {
 export const subscribed = { channel: "jobs", type: "subscribed", job_id: id };
 
 // Operations with a 204 response have no JSON value.
+/** One synthetic document shared by the result and file examples. */
+export const ocrDocument = {
+  pages: [
+    {
+      page: 1,
+      blocks: [
+        {
+          kind: "paragraph",
+          page: 1,
+          position: 0,
+          box: { left: 0.1, top: 0.2, right: 0.8, bottom: 0.25 },
+          text: "High tide at noon.",
+        },
+      ],
+    },
+  ],
+  failed: [],
+};
+
 export const outputs = {
   "me.get": {
     user: { id, ...person },
@@ -172,6 +191,13 @@ export const outputs = {
   },
   "jobs.list": page(completed),
   "jobs.get": completed,
+  "jobs.get_result": {
+    body: undefined,
+    headers: {
+      location: "https://storage.example.org/document.json",
+      "x-felix-run": String(completed.run),
+    },
+  },
   "jobs.list_downloads": [
     {
       run: null,
