@@ -14,26 +14,9 @@ import {
 import { paged } from "../dist/generated.js";
 import { display, pythonResults } from "../scripts/reference-results.mjs";
 import { camel, id, inputs } from "./examples.mjs";
-import { outputs } from "./outputs.mjs";
+import { outputs, ocrDocument } from "./outputs.mjs";
 
-/** One synthetic document shared by the result and file examples. */
-export const document = Schema.decodeUnknownSync(Document)({
-  pages: [
-    {
-      page: 1,
-      blocks: [
-        {
-          kind: "paragraph",
-          page: 1,
-          position: 0,
-          box: { left: 0.1, top: 0.2, right: 0.8, bottom: 0.25 },
-          text: "High tide at noon.",
-        },
-      ],
-    },
-  ],
-  failed: [],
-});
+const document = Schema.decodeUnknownSync(Document)(ocrDocument);
 const markdown = document.pages[0].blocks[0].text;
 const vector = [0.125, -0.25, 0.0625];
 const delivery = {
@@ -163,9 +146,10 @@ export function sdkMethods() {
       notes: [
         "OCR JSON contains pages with ordered blocks, extracted text and page-relative boxes. The failed list gives a page number and reason for each failure. Markdown is a string.",
         "For embeddings, summary describes the model, dimensions, line count and missing rows. Each input retains its position in vectors. Missing rows contain NaNs. The example prints three values from the first vector.",
-        "The SDK checks the download run against the finished job. If waiting or decoding fails, check the job by ID before submitting again.",
+        "The SDK polls jobs.get for progress, then requests the selected file from GET /v1/jobs/{job_id}/result. It checks each redirect against the finished run before contacting storage. If waiting or decoding fails, check the job by ID before submitting again.",
       ],
       links: [
+        "jobs.get_result",
         "jobs.get",
         "jobs.list_downloads",
         "jobs.watch",

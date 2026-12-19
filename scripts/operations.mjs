@@ -14,6 +14,7 @@ export async function operations(spec, metadata) {
         "api_keys.access",
         "jobs.index",
         "jobs.hint",
+        "jobs.get_result",
         "jobs.create",
         "search.search",
       ].includes(op.operationId)

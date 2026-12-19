@@ -8,7 +8,12 @@ import { watch } from "./watch.js";
 export { verifyWebhook, WebhookError } from "./webhooks.js";
 export { WatchError } from "./watch.js";
 export { ResultError, type JobResult, type ResultOptions } from "./results.js";
-import { routes, type Client as ApiClient, type Job } from "./generated.js";
+import {
+  routes,
+  resultHeaders,
+  type Client as ApiClient,
+  type Job,
+} from "./generated.js";
 import {
   SubmissionError,
   prepare,
@@ -72,10 +77,11 @@ export function createClient({
       );
       for (const [key, value] of Object.entries(query ?? {}))
         if (value !== undefined) url.searchParams.set(key, String(value));
+      const result = group === "jobs" && method === "get_result";
       const response = await send(url, {
         method: verb,
         signal,
-        redirect: "error",
+        redirect: result ? "manual" : "error",
         credentials: "omit",
         headers: {
           Authorization: "Bearer " + token,
@@ -85,7 +91,19 @@ export function createClient({
         },
         body: JSON.stringify(payload),
       });
-      if (!response.ok) {
+      if (result && (response.status === 202 || response.status === 303)) {
+        const headers: Record<string, string> = {};
+        for (const key of resultHeaders[response.status]) {
+          const value = response.headers.get(key);
+          if (!value) throw new TypeError("Missing result header " + key);
+          headers[key] = value;
+        }
+        return {
+          body: response.status === 202 ? await response.json() : undefined,
+          headers,
+        };
+      }
+      if (!response.ok || result) {
         const problem = await response.json().catch(() => undefined);
         throw new FelixError(
           response.status,
@@ -134,8 +152,10 @@ export function createClient({
         waitForResult(
           id,
           (signal) => api.jobs.get({ params: { job_id: id }, signal }),
-          (signal) =>
-            api.jobs.list_downloads({ params: { job_id: id }, signal }),
+          (output, signal) =>
+            api.jobs
+              .get_result({ params: { job_id: id }, query: { output }, signal })
+              .then((response) => response.headers),
           options,
         ),
       watch: (id, options) =>

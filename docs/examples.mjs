@@ -94,8 +94,10 @@ export const descriptions = {
     "Pass a project ID on every call to client.ocr for documents or client.embed for text. Each uploads its input and returns the job ID. With HTTP, post the returned fields and then the file to the signed URL. Reuse the same idempotency key and identical input after an uncertain response.",
   "jobs.list":
     "List the jobs this caller can see. Filter by project to narrow the results.",
+  "jobs.get_result":
+    "Read one result file. The raw SDK call exposes the redirect headers. Use client.jobs.result to wait and download automatically. The curl example follows the redirect for a finished OCR job.",
   "jobs.get":
-    "Check status, progress and the current run. This response contains job metadata only. To read the OCR document, use client.jobs.result(jobId) in the SDK or GET /v1/jobs/{job_id}/downloads over HTTP.",
+    "Check status, progress and the current run. This response contains job metadata only. To read the OCR document, use client.jobs.result(jobId) in the SDK or GET /v1/jobs/{job_id}/result over HTTP.",
   "jobs.delete":
     "Delete the job and schedule removal of its files. This cannot be undone.",
   "jobs.list_downloads":
@@ -140,6 +142,7 @@ function facade(key, python) {
     "jobs.index": "index",
     "jobs.create": "ocr",
     "jobs.hint": "raw.jobs.hint",
+    "jobs.get_result": "raw.jobs.get_result",
     "search.search": "search",
   };
   return special[key] ?? (python ? key : camel(key));
@@ -168,7 +171,12 @@ export function example(op, lang) {
     const dest =
       path.replace(/\{\w+\}/g, id) + (options.query ? "?limit=20" : "");
     return [
-      "curl -X " + verb + ' "$FELIX_BASE_URL' + dest + '"',
+      (key === "jobs.get_result"
+        ? "curl --location --proto-redir =https"
+        : "curl -X " + verb) +
+        ' "$FELIX_BASE_URL' +
+        dest +
+        '"',
       '-H "Authorization: Bearer $FELIX_API_KEY"',
       ...(inputs[key]
         ? [
@@ -187,6 +195,15 @@ export function example(op, lang) {
   const args = Object.values(params).map(show);
   const body = { ...inputs[key] };
   const method = facade(key, python);
+  if (key === "jobs.get_result") {
+    return (
+      prefix +
+      method +
+      "(" +
+      (python ? "params=" + show(params) : show({ params, query: {} })) +
+      ")"
+    );
+  }
   if (key === "jobs.create") {
     args.push(show(body.file_name));
     for (const k of ["kind", "model", "file_name"]) delete body[k];

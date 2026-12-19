@@ -54,6 +54,17 @@ Submission returns the job ID after signed upload. Use a path in Node.js 22.3+ o
 
 `jobs.result` waits up to five minutes by default. Set `timeoutMs`, `signal` or `onProgress` as needed. A stopped wait leaves processing alone. OCR downloads one format at a time. To stream an individual file, use `download(link, job.run)` with a result from `client.jobs.listDownloads(jobId)`. The shared source file has a null run. A mismatched run raises an error.
 
+### HTTP results
+
+Use [GET /v1/jobs/{job_id}/result](https://docs.felixresearch.com/api/jobs/get_result/) for a single file. Active runs return the job with HTTP 202. Wait the number of seconds in `Retry-After` before polling again. Complete and partially complete runs redirect with HTTP 303. Only send your API key to Felix. Treat the signed location as private.
+
+```sh
+curl --location --proto-redir =https "$FELIX_BASE_URL/v1/jobs/$JOB_ID/result" \
+  -H "Authorization: Bearer $FELIX_API_KEY"
+```
+
+The default is the OCR document or embedding summary as JSON. Append `?output=markdown` for OCR text or `?output=vectors` for the NumPy matrix. The SDK checks the producing run and retrieves both embedding files. Indexing has no result file. A failed or cancelled job returns HTTP 409. Use `jobs.listDownloads` to recover any successful parts.
+
 ## Effect
 
 ```ts

@@ -27,6 +27,14 @@ LINKS = [
 ]
 
 
+def redirect(link):
+    """Model a result response without exposing any real signed URLs."""
+    return {
+        "body": None,
+        "headers": {"location": link["url"], "x-felix-run": str(link["run"])},
+    }
+
+
 class TestWorkflows(unittest.TestCase):
     def setUp(self):
         """Use a fresh client to avoid shared state between scenarios."""
@@ -64,6 +72,24 @@ class TestWorkflows(unittest.TestCase):
                 create.call_args.kwargs["payload"]["idempotency_key"],
             )
 
+    def test_no_result_file(self):
+        """Indexing and unsuccessful jobs return metadata without fetching files."""
+        for kind, status, outcome in (
+            ("indexing", "completed", "complete"),
+            ("ocr", "failed", "unsuccessful"),
+        ):
+            job = {**JOB, "kind": kind, "status": status}
+            updates = []
+            with (
+                patch.object(self.jobs, "_get", return_value=job),
+                patch.object(self.jobs, "get_result") as read,
+            ):
+                result = self.jobs.result("j", on_progress=updates.append)
+                self.assertEqual(result.outcome, outcome)
+                self.assertEqual(result.job, job)
+                self.assertEqual(updates, [job])
+                read.assert_not_called()
+
     @patch("felix_sdk._results._download")
     def test_partial_and_stale_results(self, download):
         """A missing row keeps its place and stale links never reach storage."""
@@ -82,7 +108,9 @@ class TestWorkflows(unittest.TestCase):
         download.side_effect = [json.dumps(summary).encode(), matrix]
         with (
             patch.object(self.jobs, "_get", return_value=JOB),
-            patch.object(self.jobs, "list_downloads", return_value=LINKS) as links,
+            patch.object(
+                self.jobs, "get_result", side_effect=[redirect(link) for link in LINKS]
+            ) as links,
         ):
             self.assertEqual(self.jobs.get("j"), self.jobs.get(params={"job_id": "j"}))
             answer = self.jobs.result("j")
@@ -90,7 +118,11 @@ class TestWorkflows(unittest.TestCase):
             self.assertTrue(math.isnan(answer.vectors[1][0]))
             self.assertEqual(list(answer.vectors[2]), [3.0, 4.0])
             self.assertEqual(answer.summary, summary)
-            links.return_value = [{**link, "run": 1} for link in LINKS]
+            self.assertEqual(
+                [call.kwargs["query"]["output"] for call in links.call_args_list],
+                ["json", "vectors"],
+            )
+            links.side_effect = [redirect({**LINKS[0], "run": 1})]
             with self.assertRaises(ResultError):
                 self.jobs.result("j")
             self.assertEqual(download.call_count, 2)
@@ -106,8 +138,13 @@ class TestWorkflows(unittest.TestCase):
             patch.object(self.jobs, "_get", return_value={**JOB, "kind": "ocr"}) as get,
             patch.object(
                 self.jobs,
-                "list_downloads",
-                return_value=[LINKS[0], {**LINKS[1], "file": "document_md"}],
+                "get_result",
+                side_effect=[
+                    redirect(LINKS[0]),
+                    redirect(
+                        {**LINKS[1], "url": "https://files.example.org/document.md"}
+                    ),
+                ],
             ),
         ):
             result = self.jobs.result("j")

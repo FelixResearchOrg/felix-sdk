@@ -800,6 +800,16 @@ class JobsGetParams(TypedDict):
 class JobsDeleteParams(TypedDict):
     job_id: str
 
+class JobsGetResultParams(TypedDict):
+    job_id: str
+
+class JobsGetResultQuery(TypedDict):
+    output: NotRequired[Literal["json", "markdown", "vectors"]]
+
+class JobsGetResultResponse(TypedDict):
+    body: Job | None
+    headers: dict[str, str]
+
 class JobsListDownloadsParams(TypedDict):
     job_id: str
 

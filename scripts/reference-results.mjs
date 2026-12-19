@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { inspect } from "node:util";
 import { Schema } from "effect";
 import { Api } from "felix-sdk/effect";
-import { outputs } from "../docs/outputs.mjs";
+import { outputs, ocrDocument } from "../docs/outputs.mjs";
 
 /** Match the Node console's native value notation without truncating nested fields. */
 export function display(value) {
@@ -17,6 +17,7 @@ export function display(value) {
 
 /** Submissions return an ID after upload or admission. Other results retain their native shape. */
 function nativeResult(key, value) {
+  if (key === "jobs.get_result") return { body: null, headers: value.headers };
   if (key === "jobs.create") return value.job.id;
   if (key === "jobs.index") return value.id;
   return value;
@@ -52,6 +53,16 @@ export function referenceResults() {
   for (const [group, api] of Object.entries(Api.groups)) {
     for (const [name, endpoint] of Object.entries(api.endpoints)) {
       const key = group + "." + name;
+      if (key === "jobs.get_result") {
+        const raw = display(outputs[key]);
+        results[key] = {
+          typescript: raw,
+          python: python[key],
+          effect: raw,
+          curl: JSON.stringify(ocrDocument, null, 2),
+        };
+        continue;
+      }
       const [success] = endpoint.success;
       const wire = outputs[key];
       if (Boolean(success) !== Object.hasOwn(outputs, key))

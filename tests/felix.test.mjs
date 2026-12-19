@@ -163,8 +163,17 @@ for (const native of [false, true]) {
       const files = [];
       t.mock.method(globalThis, "fetch", async (input) => {
         const url = new URL(input);
-        if (url.pathname.endsWith("/downloads"))
-          return Response.json(outputs["jobs.list_downloads"]);
+        if (url.pathname.endsWith("/result")) {
+          const ext =
+            url.searchParams.get("output") === "markdown" ? "md" : "json";
+          return new Response(null, {
+            status: 303,
+            headers: {
+              location: "https://storage.example.org/document." + ext,
+              "x-felix-run": "1",
+            },
+          });
+        }
         if (url.hostname === "api.example.org")
           return Response.json(outputs["jobs.get"]);
         files.push(url.pathname);

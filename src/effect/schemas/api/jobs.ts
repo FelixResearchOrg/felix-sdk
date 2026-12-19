@@ -1,6 +1,11 @@
 // Generated from the Felix public contract.
 import { Schema } from "effect";
-import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
+import {
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiSchema,
+  OpenApi,
+} from "effect/http-api";
 import {
   AlreadyIndexed,
   ContentDeleted,
@@ -8,6 +13,7 @@ import {
   GrantLengthNotAllowed,
   IdempotencyKeyReused,
   InsufficientCredits,
+  InvalidRequest,
   NotFound,
   OrganisationSuspended,
   PermissionDenied,
@@ -85,6 +91,22 @@ export const NewJob = Schema.Struct({
 }).annotate({
   identifier: "NewJob",
 });
+export const JobResultOutput = Schema.Literals(["json", "markdown", "vectors"]);
+export const PendingResult = HttpApiSchema.WithHeaders(
+  Job.pipe(HttpApiSchema.status(202)),
+  {
+    "retry-after": Schema.String,
+  },
+);
+export const ReadyResult = HttpApiSchema.WithHeaders(
+  HttpApiSchema.Empty(303).annotate({
+    description: "See Other. Fetch the signed location without a Felix token.",
+  }),
+  {
+    location: Schema.String,
+    "x-felix-run": Schema.String,
+  },
+);
 export const JobListQuery = Schema.Struct({
   ...ListQuery.fields,
   project_id: Schema.optionalKey(Id),
@@ -199,6 +221,19 @@ export const JobsGroup = HttpApiGroup.make("jobs")
       success: Job,
       error: NotFound,
     }).annotateMerge(readers),
+  )
+  .add(
+    HttpApiEndpoint.get("get_result", "/jobs/:job_id/result", {
+      params: jobParams,
+      query: { output: Schema.optionalKey(JobResultOutput) },
+      success: [PendingResult, ReadyResult],
+      error: [NotFound, InvalidRequest, WrongJobStatus],
+    })
+      .annotateMerge(readers)
+      .annotate(
+        OpenApi.Description,
+        "While active, returns 202 with job progress and Retry-After. A complete or partial result redirects with 303 to a signed URL for the current run. Omit output for JSON, or select markdown for OCR or vectors for embeddings. Indexing has no file. Use downloads to recover files after failure or cancellation.",
+      ),
   )
   .add(
     HttpApiEndpoint.get("list_downloads", "/jobs/:job_id/downloads", {

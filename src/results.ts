@@ -4,6 +4,8 @@ import type {
   EmbeddingDocument,
   Job,
   JobDownload,
+  JobsGetResultResponse,
+  Client,
 } from "./generated.js";
 import { FelixError } from "./storage.js";
 
@@ -11,6 +13,11 @@ export type State = Pick<
   Job,
   "id" | "run" | "kind" | "status" | "parts_done" | "part_count"
 >;
+type ResultQuery = NonNullable<
+  Parameters<Client["jobs"]["get_result"]>[0]["query"]
+>;
+type Output = NonNullable<ResultQuery["output"]>;
+type ResultHeaders = JobsGetResultResponse["headers"];
 type Link = Pick<JobDownload, "file" | "url" | "run">;
 export type JobResult<J extends State = Job> = { job: J } & (
   | { outcome: "unsuccessful"; kind: J["kind"] }
@@ -110,7 +117,7 @@ function matrix(bytes: ArrayBuffer, summary: EmbeddingDocument) {
 /** Match the requested files to the observed run before sending anything to signed storage. */
 async function readFiles<J extends State>(
   job: J,
-  links: readonly Link[],
+  resolve: (output: Output) => Promise<ResultHeaders>,
   signal: AbortSignal,
   output: "json" | "markdown",
 ): Promise<JobResult<J>> {
@@ -119,23 +126,25 @@ async function readFiles<J extends State>(
   const kind = job.kind;
   if (kind !== "ocr" && output === "markdown")
     throw new ResultError(job.id, "Markdown requires an OCR job", job.run);
-  const names =
-    kind === "ocr"
-      ? [output === "json" ? "document_json" : "document_md"]
-      : ["document_json", "vectors"];
-  const files = names.map((name) => {
-    const link = links.find((x) => x.file === name);
-    if (!link || link.run !== job.run)
-      throw new ResultError(
-        job.id,
-        "Result missing or from a different run",
-        job.run,
-      );
-    const url = new URL(link.url);
-    if (url.protocol !== "https:" || url.username || url.password)
-      throw new ResultError(job.id, "Invalid download URL", job.run);
-    return url;
-  });
+  const names: Output[] = kind === "ocr" ? [output] : ["json", "vectors"];
+  const files = await Promise.all(
+    names.map(async (name) => {
+      const headers = await resolve(name);
+      if (
+        !("location" in headers) ||
+        headers["x-felix-run"] !== String(job.run)
+      )
+        throw new ResultError(
+          job.id,
+          "Result missing or from a different run",
+          job.run,
+        );
+      const url = new URL(headers.location);
+      if (url.protocol !== "https:" || url.username || url.password)
+        throw new ResultError(job.id, "Invalid download URL", job.run);
+      return url;
+    }),
+  );
   const stop = new AbortController();
   try {
     const [json, other] = await Promise.all(
@@ -173,7 +182,7 @@ async function readFiles<J extends State>(
 export async function waitForResult<J extends State>(
   id: string,
   get: (signal: AbortSignal) => Promise<J>,
-  links: (signal: AbortSignal) => Promise<readonly Link[]>,
+  resolve: (output: Output, signal: AbortSignal) => Promise<ResultHeaders>,
   {
     signal: caller,
     timeoutMs = 300000,
@@ -242,9 +251,13 @@ export async function waitForResult<J extends State>(
     if (job.status !== "completed" && job.status !== "completed_with_errors")
       return { job, kind: job.kind, outcome: "unsuccessful" };
     for (let n = 0; ; n++) {
-      const files = job.kind === "indexing" ? [] : await read(links);
       try {
-        return await readFiles(job, files, signal, output);
+        return await readFiles(
+          job,
+          (name) => read((s) => resolve(name, s)),
+          signal,
+          output,
+        );
       } catch (error) {
         if (
           !n &&
