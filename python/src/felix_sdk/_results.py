@@ -17,7 +17,7 @@ from typing import Any, Literal, TypeVar, overload
 from urllib.parse import urlsplit
 
 from . import types as t
-from ._http import FelixError, read_deadline
+from ._http import FelixError, connect, read_deadline
 
 T = TypeVar("T")
 
@@ -90,7 +90,7 @@ def _chunks(url: str, remaining: float) -> Generator[bytes, None, None]:
     dest = urlsplit(url)
     if dest.scheme != "https" or not dest.hostname or dest.username is not None:
         raise ValueError("Invalid storage URL")
-    conn = http.client.HTTPSConnection(dest.netloc, timeout=remaining)
+    conn = connect(dest.netloc, remaining)
     try:
         conn.request(
             "GET", (dest.path or "/") + ("?" + dest.query if dest.query else "")

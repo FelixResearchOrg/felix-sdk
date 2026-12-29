@@ -47,6 +47,19 @@ with closing(viewer.jobs.watch(job_id)) as updates:
 
 The watcher resubscribes with fresh tickets and refreshes status after a disconnect. For service keys, use `jobs.result(id)` or webhooks. Call `verify_webhook(raw_body_bytes, headers, secret)` from `felix_sdk` before parsing. Deduplicate the returned `delivery["id"]` and read `delivery["event"]["data"]["job_id"]`. A timestamp outside five minutes or invalid signature raises `WebhookError`.
 
+## Company proxies and certificates
+
+Every connection uses the proxy settings that Python's own `urllib` uses: `HTTPS_PROXY` and `NO_PROXY` first, then the system settings on macOS and Windows. This covers API calls, uploads, downloads and `jobs.watch`.
+
+```sh
+export HTTPS_PROXY="http://user:password@proxy.example.com:8080"
+export NO_PROXY="localhost,.example.com"
+```
+
+Leave out `user:password@` if your proxy needs no login, and percent-encode special characters in either part. The proxy opens a tunnel. It sees the host name but never your API key or files, and TLS is still checked against Felix or storage. Only `http://` proxy addresses are supported. Any other kind raises a `ValueError`. Automatic configuration (PAC) files are not read.
+
+If your network inspects TLS with its own certificate, set `SSL_CERT_FILE` to a PEM file. It replaces Python's default certificate file, so include the public root certificates as well as your company's. On Windows, Python also trusts the Windows certificate store.
+
 ## Read pages and recover safely
 
 `for job in client.jobs.iterate(limit=20):` follows cursors lazily. See the [SDK guide](https://github.com/FelixResearchOrg/felix-sdk#pages-recovery-and-access) for other iterators, scopes and billing. Plain credit strings preserve exact values.

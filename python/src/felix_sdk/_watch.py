@@ -6,6 +6,7 @@ from collections.abc import Callable, Generator
 from urllib.parse import urlencode, urlsplit
 
 from . import types as t
+from ._http import find_proxy
 
 
 class WatchError(Exception):
@@ -35,12 +36,18 @@ def watch(
         from websockets.sync.client import connect
     except ImportError:
         raise WatchError("Install felix-sdk[realtime] to use jobs.watch") from None
+    proxy = find_proxy(url.netloc)
     previous = None
     failures = 0
     while True:
         dest = address + "?" + urlencode({"ticket": ticket()["ticket"]})
         try:
-            with connect(dest, open_timeout=15, close_timeout=2, proxy=None) as socket:
+            with connect(
+                dest,
+                open_timeout=15,
+                close_timeout=2,
+                proxy=proxy.geturl() if proxy else None,
+            ) as socket:
                 socket.send(
                     json.dumps(
                         {"channel": "jobs", "action": "subscribe", "job_id": job_id}
