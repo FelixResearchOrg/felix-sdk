@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import secrets
@@ -10,7 +11,8 @@ from contextvars import ContextVar
 from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import SplitResult, unquote, urlencode, urlsplit
+from urllib.request import getproxies, proxy_bypass
 
 read_deadline: ContextVar[float | None] = ContextVar("read_deadline", default=None)
 
@@ -29,6 +31,52 @@ class FelixError(Exception):
         self.request_id = problem.get("request_id") if problem else None
         self.retry_after = problem.get("retry_after") if problem else None
         self.retryable = status in (429, 502, 503, 504)
+
+
+def find_proxy(netloc: str) -> SplitResult | None:
+    """Choose a proxy as urllib does. Never repeat its URL, which can hold a password."""
+    address = None if proxy_bypass(netloc) else getproxies().get("https")
+    if not address:
+        return None
+    try:
+        proxy = urlsplit(address if "://" in address else "http://" + address)
+        valid = (
+            proxy.scheme == "http"
+            and proxy.hostname
+            and proxy.port != 0
+            and proxy.path in ("", "/")
+            and not proxy.query
+            and not proxy.fragment
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError(
+            "Unsupported HTTPS proxy setting. Expected http://host:port, "
+            "with any user and password percent-encoded"
+        )
+    return proxy
+
+
+def connect(netloc: str, timeout: float) -> http.client.HTTPSConnection:
+    """Open HTTPS to a host, through a CONNECT tunnel where a proxy is set.
+
+    TLS runs inside the tunnel and is verified against the host, not the proxy.
+    """
+    proxy = find_proxy(netloc)
+    if proxy is None:
+        return http.client.HTTPSConnection(netloc, timeout=timeout)
+    headers = {}
+    if proxy.username and proxy.password:
+        login = unquote(proxy.username) + ":" + unquote(proxy.password)
+        headers["Proxy-Authorization"] = (
+            "Basic " + base64.b64encode(login.encode()).decode()
+        )
+    connection = http.client.HTTPSConnection(
+        cast("str", proxy.hostname), proxy.port or 80, timeout=timeout
+    )
+    connection.set_tunnel(netloc, headers=headers)
+    return connection
 
 
 class Transport:
@@ -97,7 +145,7 @@ class Transport:
             if deadline is None
             else min(self.timeout, max(0.001, deadline - monotonic()))
         )
-        connection = http.client.HTTPSConnection(self.host, timeout=timeout)
+        connection = connect(self.host, timeout)
         try:
             connection.request(method, path, body, headers)
             response = connection.getresponse()
@@ -159,7 +207,7 @@ def upload_source(form: UploadForm, source: BinaryIO, *, timeout: float = 120) -
     if not 0 < size <= form["max_bytes"]:
         raise ValueError("File outside the signed size limit")
     source.seek(0)
-    connection = http.client.HTTPSConnection(url.netloc, timeout=timeout)
+    connection = connect(url.netloc, timeout)
     try:
         connection.putrequest(
             "POST", (url.path or "/") + ("?" + url.query if url.query else "")

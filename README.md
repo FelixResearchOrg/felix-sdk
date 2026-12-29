@@ -65,6 +65,18 @@ curl --location --proto-redir =https "$FELIX_BASE_URL/v1/jobs/$JOB_ID/result" \
 
 The default is the OCR document or embedding summary as JSON. Append `?output=markdown` for OCR text or `?output=vectors` for the NumPy matrix. The SDK checks the producing run and retrieves both embedding files. Indexing has no result file. A failed or cancelled job returns HTTP 409. Use `jobs.listDownloads` to recover any successful parts.
 
+### Company proxies and certificates
+
+Node's built-in `fetch` ignores proxy settings unless you turn them on. This needs Node 22.21 or later, or Node 24 or later. Set these before Node starts:
+
+```sh
+export NODE_USE_ENV_PROXY=1
+export HTTPS_PROXY="http://proxy.example.com:8080"
+export NODE_EXTRA_CA_CERTS="/path/to/company-ca.pem" # Only if your network inspects TLS
+```
+
+`NO_PROXY` lists hosts to reach directly. `NODE_EXTRA_CA_CERTS` adds your company's certificate to the ones Node already trusts. See Node's guide to [enterprise networks](https://nodejs.org/en/learn/http/enterprise-network-configuration). For Python, see [its own settings](python/README.md#company-proxies-and-certificates).
+
 ## Effect
 
 ```ts
